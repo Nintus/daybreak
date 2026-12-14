@@ -10,7 +10,7 @@ using Daymark.Windows;
 
 internal static class WindowBenchmark
 {
-    internal static void Run()
+    internal static void Run(bool reducedMotion)
     {
         var folder = Directory.CreateTempSubdirectory("daymark-window-benchmark-");
         try
@@ -18,9 +18,12 @@ internal static class WindowBenchmark
             var store = new CalendarStore(Path.Combine(folder.FullName, "calendar.json"));
             var anchor = DateOnly.FromDateTime(DateTime.Today);
             store.Save(Fixture.Mixed(10_000, anchor));
+            if (reducedMotion) File.WriteAllText(Path.Combine(folder.FullName, "motion.txt"), "reduced");
             var watch = Stopwatch.StartNew();
+            ZoneChoice.Preload();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             NativeTheme.Apply(app, Path.Combine(folder.FullName, "appearance.txt"));
+            var theme = watch.Elapsed.TotalMilliseconds;
             var document = store.Load();
             var load = watch.Elapsed.TotalMilliseconds;
             var window = new CalendarWindow(store, document, testCalendar: true)
@@ -31,6 +34,7 @@ internal static class WindowBenchmark
                 Left = SystemParameters.VirtualScreenLeft - 1600,
                 Top = SystemParameters.VirtualScreenTop
             };
+            var constructed = watch.Elapsed.TotalMilliseconds;
             var firstRender = 0.0;
             window.ContentRendered += (_, _) =>
             {
@@ -44,28 +48,44 @@ internal static class WindowBenchmark
             var next = buttons.Single(b => AutomationProperties.GetName(b) == "Next period");
             var previous = buttons.Single(b => AutomationProperties.GetName(b) == "Previous period");
             var times = new List<double>();
+            var updates = new List<double>();
+            var pauses = new List<object>();
             for (var i = 0; i < 24; i++)
             {
                 var before = Cells().First().Date;
                 var button = i % 2 == 0 ? next : previous;
+                var collections = GC.CollectionCount(0);
                 var start = Stopwatch.GetTimestamp();
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var update = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 DrainDispatcher();
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 if (Cells().Count() != 42 || Cells().First().Date == before)
                     throw new InvalidOperationException("The month navigation did not update the calendar.");
-                if (i >= 3) times.Add(elapsed);
+                if (i < 3) continue;
+                times.Add(elapsed);
+                updates.Add(update);
+                if (elapsed > 100)
+                    pauses.Add(new { step = i - 2, updateMs = Math.Round(update, 2),
+                        totalMs = Math.Round(elapsed, 2), gen0 = GC.CollectionCount(0) - collections });
             }
             times.Sort();
+            updates.Sort();
             using var process = Process.GetCurrentProcess();
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                events = document.Events.Count, anchor,
+                events = document.Events.Count, anchor, animations = NativeMotion.Enabled,
                 engine = NativeRecurrence.Available ? "rust" : "managed",
+                themeMs = Math.Round(theme, 2),
+                loadMs = Math.Round(load - theme, 2),
+                constructMs = Math.Round(constructed - load, 2),
+                renderMs = Math.Round(firstRender - constructed, 2),
                 appAndLoadMs = Math.Round(load, 2),
                 firstContentRenderedMs = Math.Round(firstRender, 2),
+                medianMonthUpdateMs = Math.Round(updates[updates.Count / 2], 2),
                 medianMonthLayoutMs = Math.Round(times[times.Count / 2], 2),
                 p95MonthLayoutMs = Math.Round(times[(int)Math.Ceiling(times.Count * .95) - 1], 2),
+                pauses,
                 privateMiB = Math.Round(process.PrivateMemorySize64 / 1048576.0, 2),
                 workingSetMiB = Math.Round(process.WorkingSet64 / 1048576.0, 2)
             }));

@@ -37,6 +37,13 @@ jobs:
         run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -- --require-managed
       - name: Verify recurrence parity with the Windows Rust library
         run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
+      - name: Verify a Rust-enabled install works with the engine missing
+        shell: pwsh
+        run: |
+          $tests = 'Daymark-Native/Tests/bin/Release/net10.0'
+          $copy = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'daymark-no-native-engine')
+          Get-ChildItem -LiteralPath $tests | Where-Object Name -ne 'daymark_engine.dll' | Copy-Item -Destination $copy.FullName -Recurse
+          dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
       - name: Test native efficiency and protected account storage
         run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
       - name: Measure Windows first content and month navigation
@@ -60,13 +67,13 @@ jobs:
           dotnet $bench --require-rust > artifacts/performance/rust.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:DAYMARK_RECURRENCE_ENGINE = 'managed'
-          dotnet $bench > artifacts/performance/managed.json
+          dotnet $bench --require-managed > artifacts/performance/managed.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rust = Get-Content artifacts/performance/rust.json -Raw | ConvertFrom-Json
           $managed = Get-Content artifacts/performance/managed.json -Raw | ConvertFrom-Json
-          $rust.results | Format-Table
-          $managed.results | Format-Table
-          if ($managed.engine -ne 'managed' -or (Compare-Object $rust.results $managed.results -Property scenario, events, rows)) {
+          $rust.results | Format-Table scenario, events, rows, medianMs, p95Ms, managedBytes
+          $managed.results | Format-Table scenario, events, rows, medianMs, p95Ms, managedBytes
+          if ($managed.engine -ne 'managed' -or (Compare-Object $rust.results $managed.results -Property scenario, events, rows, digest)) {
             throw 'Calendar benchmark results differ between engines.'
           }
       - name: Publish identifiable Windows build

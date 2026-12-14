@@ -49,6 +49,9 @@ internal static class EngineParityTests
     private static void Compare(DateOnly seed, RecurrenceRule rule, DateOnly first, DateOnly last)
     {
         rule.Validate(seed.ToDateTime(TimeOnly.MinValue));
+        var bound = Recurrence.CandidateUpperBound(seed, rule, last);
+        if (Recurrence.ManagedCandidates(seed, rule, seed, last).Take(bound + 1).Count() > bound)
+            throw new InvalidOperationException($"Unsafe COUNT shortcut for {seed:O}, {rule}, {last:O}.");
         var managed = Recurrence.ManagedCandidates(seed, rule, rule.Count.HasValue ? seed : first, last)
             .Take(rule.Count ?? int.MaxValue).Where(day => day >= first);
         var native = NativeRecurrence.Candidates(seed, rule, first, last, countInEngine: true);

@@ -7,8 +7,11 @@ $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $PackagePath).Path
 $runtime = Get-Content -LiteralPath (Join-Path $packageRoot 'Daymark.runtimeconfig.json') -Raw | ConvertFrom-Json
 $rustEnabled = $runtime.runtimeOptions.configProperties.'Daymark.RustRecurrence' -eq $true
-if ($rustEnabled -and -not (Test-Path -LiteralPath (Join-Path $packageRoot 'daymark_engine.dll') -PathType Leaf)) {
-    throw 'The Rust-enabled package is missing its calendar engine.'
+if ($rustEnabled -ne (Test-Path -LiteralPath (Join-Path $packageRoot 'daymark_engine.dll') -PathType Leaf)) {
+    throw 'The packaged calendar engine does not match the runtime configuration.'
+}
+if ($rustEnabled -and -not (Test-Path -LiteralPath (Join-Path $packageRoot 'licenses/Rust-COPYRIGHT-library.html') -PathType Leaf)) {
+    throw 'The Rust-enabled package is missing its Rust library notices.'
 }
 $binaries = @('Daymark.exe', 'Daymark.dll', 'Daymark.Core.dll', 'Daymark.Providers.dll', 'Daymark.Migration.dll')
 $reference = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $packageRoot 'Daymark.dll'))

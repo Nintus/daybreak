@@ -3,6 +3,14 @@ $ErrorActionPreference = 'Stop'
 $assets = Get-Content -LiteralPath $AssetsPath -Raw | ConvertFrom-Json
 New-Item -ItemType Directory -Force $Destination | Out-Null
 $index = @('# Daymark dependency notices', '', 'Pinned packages from the publish assets. Package metadata records each license expression or upstream license URL.', '')
+if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent (Resolve-Path $Destination).Path) 'daymark_engine.dll')) {
+    $rustDocs = Join-Path (rustc --print sysroot) 'share/doc/rust'
+    Copy-Item -LiteralPath (Join-Path $rustDocs 'COPYRIGHT-library.html') -Destination (Join-Path $Destination 'Rust-COPYRIGHT-library.html')
+    $rustLicenses = Join-Path $Destination 'Rust-licenses'
+    New-Item -ItemType Directory -Force $rustLicenses | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $rustDocs 'licenses') | Copy-Item -Destination $rustLicenses -Recurse -Force
+    $index += "- Rust standard library ($(rustc --version)) — see [copyright and licenses](Rust-COPYRIGHT-library.html)."
+}
 foreach ($library in $assets.libraries.PSObject.Properties) {
     if ($library.Value.type -ne 'package') { continue }
     $found = $false

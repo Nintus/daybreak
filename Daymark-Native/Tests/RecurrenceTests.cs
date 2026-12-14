@@ -223,6 +223,25 @@ internal static class RecurrenceTests
             var cancelled = CalendarChanges.CancelOccurrence(new(3, [anchored]), final[0]);
             check(Recurrence.InRange(cancelled, DateOnly.FromDateTime(last), 10, TimeZoneInfo.Utc).Events.Count == 0);
         });
+        test("the search limit keeps stable time and title order across zones, duplicates and repeating events", () =>
+        {
+            var first = new DateOnly(2026, 10, 1);
+            var start = first.ToDateTime(new TimeOnly(10, 0));
+            var zone = CalendarTime.FindZone("Pacific/Auckland");
+            var singles = Enumerable.Range(0, 1200).Select(i =>
+            {
+                var date = start.AddHours((1199 - i) % 85);
+                var item = new CalendarEvent(Guid.NewGuid(), i % 2 == 0 ? "Review Café" : "Review Call", date, date.AddHours(1));
+                return i % 3 == 0 ? CalendarTime.Anchor(item, ny) : item;
+            }).ToList();
+            var master = new CalendarEvent(Guid.NewGuid(), "Review Call", start, start.AddHours(1),
+                Recurrence: new(RecurrenceFrequency.Daily, Count: 10));
+            var doc = new CalendarDocument(3, [master, .. singles]);
+            var repeats = Recurrence.InRange(new(3, [master]), first, 10, zone).Events;
+            var expected = singles.Select(e => CalendarTime.InZone(e, zone)).Concat(repeats)
+                .OrderBy(e => e.Start).ThenBy(e => e.Title).Take(200);
+            check(CalendarSearch.Find(doc, "review", first, zone).SequenceEqual(expected));
+        });
         test("explicit default weekdays do not falsely reset a series schedule", () =>
         {
             var implicitDay = daily with { Recurrence = new(RecurrenceFrequency.Weekly) };

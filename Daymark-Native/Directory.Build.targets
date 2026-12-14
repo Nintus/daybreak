@@ -14,6 +14,9 @@
   <Target Name="BuildDaymarkEngine" BeforeTargets="PrepareForBuild"
           Condition="'$(DaymarkEngineDir)' != '' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(DaymarkEngineName)' == ''" Text="The Rust calendar engine requires a supported host OS." />
+    <Error Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkPortableRuntimeIdentifier)'"
+           Text="Build the Rust preview on the target OS and architecture. This SDK targets $(NETCoreSdkPortableRuntimeIdentifier), not $(RuntimeIdentifier)." />
+    <Error Condition="'$(CARGO_BUILD_TARGET)' != ''" Text="Unset CARGO_BUILD_TARGET to build the Rust preview for the local host." />
     <Exec WorkingDirectory="$(DaymarkEngineDir)" Command="cargo build --release --locked --offline --target-dir target" />
   </Target>
 </Project>

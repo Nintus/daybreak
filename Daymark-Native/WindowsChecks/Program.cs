@@ -12,14 +12,14 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args is ["--benchmark"])
+        if (args is ["--benchmark"] or ["--benchmark-reduced-motion"])
         {
-            WindowBenchmark.Run();
+            WindowBenchmark.Run(args[0] == "--benchmark-reduced-motion");
             return;
         }
         if (args is ["--require-rust"] && !NativeRecurrence.Available)
             throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
-        if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException("Expected --benchmark, --require-rust or no arguments.");
+        if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException("Expected --benchmark, --benchmark-reduced-motion, --require-rust or no arguments.");
         var folder = Path.Combine(Path.GetTempPath(), "daymark-wpf-checks-" + Guid.NewGuid()); Directory.CreateDirectory(folder);
         try
         {

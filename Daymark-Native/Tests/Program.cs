@@ -19,6 +19,17 @@ try
     var store = new CalendarStore(Path.Combine(folder, "calendar.json"));
     Test("missing file starts empty", () => Check(store.Load().Events.Count == 0));
     Test("round-trip preserves all event fields", () => { store.Save(new(1, [item])); Check(store.Load().Events.Single() == item); });
+    Test("streamed backups preserve Unicode and legacy byte order marks", () =>
+    {
+        var path = Path.Combine(folder, "encoded.json");
+        var text = File.ReadAllText(store.Path);
+        foreach (var encoding in new System.Text.Encoding[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode,
+            System.Text.Encoding.BigEndianUnicode, System.Text.Encoding.UTF32, new System.Text.UTF32Encoding(true, true) })
+        {
+            File.WriteAllText(path, text, encoding);
+            Check(CalendarStore.Read(path).Events.Single() == item);
+        }
+    });
     var changed = item with { Title = "Changed", End = item.End.AddHours(1) };
     Test("save keeps previous-state backup", () => { store.Save(new(1, [changed])); Check(store.Load().Events.Single() == changed); Check(CalendarStore.Read(store.Path + ".bak").Events.Single() == item); });
     Test("invalid save leaves existing data intact", () => { Reject(() => store.Save(new(1, [changed with { End = changed.Start }]))); Check(store.Load().Events.Single() == changed); });

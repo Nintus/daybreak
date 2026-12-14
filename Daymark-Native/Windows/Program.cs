@@ -25,6 +25,7 @@ public static class Program
             MessageBox.Show("Daymark is already running. Open it from its window or the notification area.", "Daymark");
             return;
         }
+        ZoneChoice.Preload();
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var dataDirectory = testCalendar ? Path.Combine(AppContext.BaseDirectory, "TestCalendar")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DaymarkNative");
@@ -66,6 +67,7 @@ public sealed partial class CalendarWindow : Window
     private bool refreshing;
     private DateOnly? renderedToday;
     private (DateOnly First, CalendarViewMode Mode)? renderedRange;
+    private long? lastTransition;
     private readonly System.Windows.Threading.DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly HashSet<string> hiddenCalendars = new(StringComparer.Ordinal);
     private readonly System.Windows.Controls.WrapPanel calendarFilters = new();
@@ -179,8 +181,16 @@ public sealed partial class CalendarWindow : Window
         undoItem.Header = history.CanUndo ? $"_Undo {history.UndoDescription}" : "_Undo";
         redoItem.Header = history.CanRedo ? $"_Redo {history.RedoDescription}" : "_Redo";
         CommandManager.InvalidateRequerySuggested();
+        // Avoid restarting the compositor on each click while paging rapidly.
+        // Single steps retain the regular transition, with no timer when idle.
+        if (transition)
+        {
+            var now = Environment.TickCount64;
+            if (lastTransition is { } previous && now - previous < 200) NativeMotion.Stop(calendarContent);
+            else NativeMotion.Reveal(calendarContent);
+            lastTransition = now;
+        }
         renderedRange = nextRange;
-        if (transition) NativeMotion.Reveal(calendarContent);
     }
     private void SelectDay(DateOnly date)
     {

@@ -33,7 +33,7 @@ internal static class Fixture
         return new(3, events, [CalendarDefinition.Personal, new("work", "Work", "Teal")]);
     }
 
-    internal static CalendarDocument Series()
+    internal static CalendarDocument Series(TimeZoneInfo? zone = null)
     {
         var events = new List<CalendarEvent>();
         for (var i = 1; i <= 512; i++)
@@ -46,8 +46,20 @@ internal static class Fixture
                 2 => new RecurrenceRule(RecurrenceFrequency.Monthly, MonthlyPattern: MonthlyPattern.OrdinalWeekday, Count: 160),
                 _ => new RecurrenceRule(RecurrenceFrequency.Yearly, Count: 12)
             };
-            events.Add(new(new Guid(i, 0, 0, new byte[8]), "Standup", start, start.AddMinutes(15), Recurrence: rule));
+            var item = new CalendarEvent(new Guid(i, 0, 0, new byte[8]), "Standup", start, start.AddMinutes(15), Recurrence: rule);
+            events.Add(zone is null ? item : CalendarTime.Anchor(item, zone));
         }
         return new(3, events);
+    }
+
+    internal static List<CalendarEvent> Overlapping(int count)
+    {
+        var origin = Anchor.ToDateTime(new TimeOnly(8, 0));
+        return Enumerable.Range(1, count).Select(i =>
+        {
+            var start = origin.AddMinutes(i * 83 % 360);
+            var end = start.AddMinutes(i * 19 % 180 + 1);
+            return new CalendarEvent(new Guid(i, 0, 0, new byte[8]), "Busy", start, end);
+        }).ToList();
     }
 }

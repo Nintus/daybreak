@@ -15,6 +15,7 @@ public sealed partial class CalendarWindow
     {
         get
         {
+            if (providerCalendars.Count == 0) return document;
             if (combinedView is null || !ReferenceEquals(combinedLocal, document))
             {
                 combinedLocal = document;

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Daymark.Core;
 
 public enum RecurrenceFrequency { Daily, Weekly, Monthly, Yearly }
@@ -29,6 +31,8 @@ public sealed record RecurrenceRule(RecurrenceFrequency Frequency, int Interval 
 
 public static class Recurrence
 {
+    public static bool UsingRust => NativeRecurrence.Available;
+
     public static bool IsScheduled(CalendarEvent master, DateTime original)
     {
         if (master.Recurrence is null || original.Kind != DateTimeKind.Unspecified) return false;
@@ -82,12 +86,15 @@ public static class Recurrence
             var choice = zone is null ? null : CalendarTime.ChoiceFor(item.StartUtc, zone);
             var time = TimeOnly.FromDateTime(sourceStart);
             var ordinal = 0;
-            // A skipped local time does not consume COUNT. Only the host knows
-            // about time-zone gaps, so a zoned, counted rule must start at its seed.
             var seed = DateOnly.FromDateTime(sourceStart);
-            var countInEngine = NativeRecurrence.Available && zone is null;
-            var start = item.Recurrence.Count is null || countInEngine ? earliest : seed;
-            var candidates = NativeRecurrence.Available
+            if (seed > latest) continue;
+            // A missing local hour never consumes COUNT. If even a series with
+            // no skipped dates cannot run out in this window, we can jump ahead.
+            // Near its end a zoned series must still count valid times from the seed.
+            var countInEngine = UsingRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
+            var start = item.Recurrence.Count is not { } limit || countInEngine ||
+                CandidateUpperBound(seed, item.Recurrence, latest) <= limit ? earliest : seed;
+            var candidates = UsingRust
                 ? NativeRecurrence.Candidates(seed, item.Recurrence, start, latest, countInEngine)
                 : ManagedCandidates(seed, item.Recurrence, start, latest);
             foreach (var date in candidates)
@@ -119,6 +126,22 @@ public static class Recurrence
             }
         }
         return document with { Events = output };
+    }
+
+    // Incomplete weeks, absent month days and DST gaps can only reduce this bound.
+    internal static int CandidateUpperBound(DateOnly seed, RecurrenceRule rule, DateOnly last)
+    {
+        if (last < seed) return 0;
+        var days = last.DayNumber - seed.DayNumber;
+        var years = last.Year - seed.Year;
+        return rule.Frequency switch
+        {
+            RecurrenceFrequency.Daily => days / rule.Interval + 1,
+            RecurrenceFrequency.Weekly => ((days + seed.DayNumber % 7) / (7 * rule.Interval) + 1) *
+                Math.Max(1, BitOperations.PopCount((uint)rule.Weekdays)),
+            RecurrenceFrequency.Monthly => (years * 12 + last.Month - seed.Month) / rule.Interval + 1,
+            _ => years / rule.Interval + 1
+        };
     }
 
     internal static IEnumerable<DateOnly> ManagedCandidates(DateOnly seed, RecurrenceRule rule, DateOnly first, DateOnly last)
