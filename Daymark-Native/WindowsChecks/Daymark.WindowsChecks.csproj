@@ -1,5 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Windows/Daymark.Windows.csproj" /></ItemGroup>
+  <ItemGroup Condition="'$(DaymarkBaselineWindows)' == ''">
+    <ProjectReference Include="../Windows/Daymark.Windows.csproj" />
+    <Compile Remove="BaselineMain.cs" />
+  </ItemGroup>
+  <!-- Use the same WPF harness with an unmodified checkout of the 0.14 client. -->
+  <PropertyGroup Condition="'$(DaymarkBaselineWindows)' != ''">
+    <DefineConstants>$(DefineConstants);DAYMARK_BASELINE</DefineConstants>
+    <OutputPath>bin/Baseline/$(Configuration)/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DaymarkBaselineWindows)' != ''">
+    <ProjectReference Include="$(DaymarkBaselineWindows)" />
+    <Compile Remove="Program.cs" />
+  </ItemGroup>
+  <Target Name="ValidateBaselineWindows" BeforeTargets="PrepareForBuild" Condition="'$(DaymarkBaselineWindows)' != ''">
+    <Error Condition="'$(DaymarkRust)' == 'true' or !Exists('$(DaymarkBaselineWindows)')"
+           Text="Select a previous Daymark.Windows.csproj without DaymarkRust." />
+  </Target>
   <ItemGroup><Compile Include="../Benchmarks/Fixture.cs" Link="Fixture.cs" /></ItemGroup>
 </Project>

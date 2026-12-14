@@ -12,14 +12,14 @@ $current = Join-Path $benchmarks 'bin/Release/net10.0/Daymark.Benchmarks.dll'
 $old = Join-Path $benchmarks 'bin/Baseline/Release/net10.0/Daymark.Benchmarks.dll'
 if ($BaselineCore) {
     $baseline = (Resolve-Path -LiteralPath $BaselineCore).Path
-    dotnet build $project -c Release "-p:DaymarkBaselineCore=$baseline" -v quiet
+    dotnet build $project -c Release "-p:DaymarkBaselineCore=$baseline" -m:1 -v minimal
     if ($LASTEXITCODE -ne 0) { throw 'Could not build against the previous release.' }
     $copy = Join-Path (Split-Path -Parent $old) 'Daymark.Core.dll'
     if ((Get-FileHash -LiteralPath $baseline).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
         throw 'Baseline output did not use the selected calendar library.'
     }
 }
-dotnet build $project -c Release -p:DaymarkRust=true -v quiet
+dotnet build $project -c Release -p:DaymarkRust=true -m:1 -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the Rust-enabled benchmark.' }
 
 $savedTier = $env:DOTNET_TieredCompilation
@@ -83,6 +83,6 @@ $summary = foreach ($group in $data | Group-Object build, { $_.result.scenario }
         batchCpuMs = Get-EngineMedian $results.batchCpuMs
     }
 }
-$summary | Export-Csv -LiteralPath (Join-Path $folder 'summary.csv') -NoTypeInformation
+$summary | Export-Csv -LiteralPath (Join-Path $folder 'summary.csv')
 $summary | Sort-Object scenario, events, build | Format-Table
-Write-Host "All serialized results matched in $Rounds rounds."
+Write-Host "All serialized results matched. Rounds completed = $Rounds."

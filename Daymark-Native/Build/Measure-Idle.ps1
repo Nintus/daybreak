@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$OutputPath,
     [int]$WarmupSeconds = 20,
     [int]$SampleSeconds = 20,
-    [ValidateRange(0, 10)][int]$Relaunches = 0
+    [ValidateRange(0, 10)][int]$Relaunches = 0,
+    [switch]$Populated
 )
 $ErrorActionPreference = 'Stop'
 if ($WarmupSeconds -lt 5 -or $SampleSeconds -lt 10) { throw 'Use at least 5 seconds warmup and 10 seconds sampling.' }
@@ -18,6 +19,14 @@ try {
         Where-Object { $_.Name -notin @('TestCalendar', 'credentials') -and $_.Name -notlike 'accounts.sqlite*' } |
         Copy-Item -Destination $benchmarkRoot -Recurse
     $benchmarkExecutable = Join-Path $benchmarkRoot ([IO.Path]::GetFileName($path))
+    $eventCount = 0
+    if ($Populated) {
+        $checks = Join-Path $PSScriptRoot '../WindowsChecks/bin/Release/net10.0-windows/Daymark.WindowsChecks.dll'
+        if (-not (Test-Path -LiteralPath $checks -PathType Leaf)) { throw 'Build WindowsChecks in Release mode first.' }
+        dotnet $checks --write-test-calendar $benchmarkRoot
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the synthetic test calendar.' }
+        $eventCount = 10000
+    }
     $runtime = Get-Content -LiteralPath (Join-Path $benchmarkRoot 'Daymark.runtimeconfig.json') -Raw | ConvertFrom-Json
     $expectRust = $runtime.runtimeOptions.configProperties.'Daymark.RustEngine' -eq $true -and $env:DAYMARK_ENGINE -ne 'managed'
     $launches = @()
@@ -57,7 +66,8 @@ try {
     }
     @{ version = $process.MainModule.FileVersionInfo.ProductVersion; warmupSeconds = $WarmupSeconds; samples = $samples;
         rustLoaded = $rustLoaded; titleObservedMs = $launches[0]; repeatTitleObservedMs = @($launches | Select-Object -Skip 1);
-        note = 'Fresh isolated copy with an empty QA calendar. Window title sampled every 50 ms. CPU percentages refer to one core.' } |
+        events = $eventCount;
+        note = 'Fresh isolated copy with a QA calendar. Window title sampled every 50 ms. CPU percentages refer to one core.' } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $OutputPath -Encoding utf8
     Get-Content -LiteralPath $OutputPath
 } finally {

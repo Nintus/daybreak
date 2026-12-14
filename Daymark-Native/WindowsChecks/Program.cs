@@ -12,6 +12,15 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--write-test-calendar", var folderPath])
+        {
+            var path = Path.Combine(Path.GetFullPath(folderPath), "TestCalendar");
+            if (Directory.Exists(path)) throw new IOException("This folder already has a test calendar.");
+            var store = new CalendarStore(Path.Combine(path, "calendar.json"));
+            store.Save(Fixture.Mixed(10_000, DateOnly.FromDateTime(DateTime.Today)));
+            if (store.Load().Events.Count != 10_000) throw new InvalidDataException("The test calendar is incomplete.");
+            return;
+        }
         if (args is ["--benchmark"] or ["--benchmark-reduced-motion"])
         {
             WindowBenchmark.Run(args[0] == "--benchmark-reduced-motion");
