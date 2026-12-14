@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(DaymarkBaselineWindows)' != ''">
     <ProjectReference Include="$(DaymarkBaselineWindows)" />
-    <Compile Remove="Program.cs" />
+    <Compile Remove="Program.cs;WindowRenderCheck.cs" />
   </ItemGroup>
   <Target Name="ValidateBaselineWindows" BeforeTargets="PrepareForBuild" Condition="'$(DaymarkBaselineWindows)' != ''">
     <Error Condition="'$(DaymarkRust)' == 'true' or !Exists('$(DaymarkBaselineWindows)')"

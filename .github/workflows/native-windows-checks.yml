@@ -59,6 +59,9 @@ jobs:
           dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
       - name: Test native efficiency and protected account storage
         run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
+      - name: Compare the Windows pixels across both engines
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Rendering.ps1
       - name: Compare Windows first content and all four views with and without Rust
         if: github.event_name != 'workflow_dispatch'
         shell: pwsh

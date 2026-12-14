@@ -82,8 +82,11 @@ cargo test --locked --offline --release --manifest-path Engine/Cargo.toml
 dotnet run --project Tests/Daymark.Tests.csproj -c Release -- --require-managed
 dotnet run --project Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
 dotnet run --project WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
+./Build/Compare-Rendering.ps1
 dotnet run --project Windows/Daymark.Windows.csproj -c Release -p:DaymarkRust=true -- --test-calendar
 ```
+
+The rendering check uses a temporary profile to compare the raw pixels from seven WPF screens in both engines. It includes a compact window, light, dark and OLED themes, and paging through Month and Week. The PNGs contain only the calendar controls and synthetic data. Run both engines on the same computer before comparing pixels, as Windows settings and fonts can differ.
 
 Exit the test app before measuring. Keep the same display settings and time zone, and avoid running other CPU-heavy jobs during the comparison. Use separate output folders for distinct experiments.
 

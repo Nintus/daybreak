@@ -12,6 +12,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--render-calendars", var destination])
+        {
+            WindowRenderCheck.Run(destination);
+            return;
+        }
         if (args is ["--write-test-calendar", var folderPath])
         {
             var path = Path.Combine(Path.GetFullPath(folderPath), "TestCalendar");
@@ -28,7 +33,8 @@ internal static class Program
         }
         if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
             throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
-        if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException("Expected --benchmark, --benchmark-reduced-motion, --require-rust or no arguments.");
+        if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException(
+            "Expected --benchmark, --benchmark-reduced-motion, --require-rust, --write-test-calendar <folder>, --render-calendars <folder> or no arguments.");
         var folder = Path.Combine(Path.GetTempPath(), "daymark-wpf-checks-" + Guid.NewGuid()); Directory.CreateDirectory(folder);
         try
         {
@@ -362,6 +368,26 @@ internal static class Program
         foreach (var button in new[] { timed, allDay, heading }) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(opened.SequenceEqual([fresh, holiday]) && chosen.SequenceEqual([next]),
             "reused timeline buttons open only the current event and date");
+        var together = new[] { fresh, Meeting(next, "Pairing", 10), Meeting(next, "Design", 10),
+            Meeting(next, "📌 Planning", 10) };
+        view.Update(new(3, [.. together]), next, first);
+        host.Window.UpdateLayout();
+        var pin = Find("📌 Planning");
+        var labels = FindElements<TextBlock>(pin).ToArray();
+        Check(pin.Width < 42 && labels[0].Text == "📌" && labels[1].Visibility == Visibility.Collapsed &&
+            pin.ToolTip is string details && details.Contains("📌 Planning"),
+            "narrow overlaps keep the first complete character and expose full details");
+        var shortItem = fresh with { End = fresh.Start.AddMinutes(5) };
+        view.Update(new(3, [shortItem]), next, first);
+        host.Window.UpdateLayout();
+        labels = FindElements<TextBlock>(Find("Fresh meeting")).ToArray();
+        Check(labels[0].Text == fresh.Title && labels[1].Visibility == Visibility.Collapsed,
+            "a reused short slot restores its full title without clipping another time line");
+        view.Update(new(3, [fresh]), next, first);
+        host.Window.UpdateLayout();
+        labels = FindElements<TextBlock>(Find("Fresh meeting")).ToArray();
+        Check(labels[1].Visibility == Visibility.Visible && labels[1].Text == "10:00",
+            "a regular week slot restores its start time after a dense overlap");
         view.Update(CalendarDocument.Empty(), next, first);
         host.Window.UpdateLayout();
         Check(timed.Parent is null && allDay.Parent is null && !FindButtons(view).Any(b => b.Parent is Canvas),

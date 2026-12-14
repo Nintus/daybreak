@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -47,7 +48,7 @@ public sealed class WeekView : UserControl
             foreach (var button in Timed)
             {
                 var slot = button.Slot!;
-                button.Width = Math.Max(1, Canvas.ActualWidth / slot.ColumnCount - 5);
+                button.SetSlotWidth(Math.Max(1, Canvas.ActualWidth / slot.ColumnCount - 5));
                 System.Windows.Controls.Canvas.SetLeft(button, 2 + slot.Column * Canvas.ActualWidth / slot.ColumnCount);
             }
         }
@@ -251,6 +252,7 @@ public sealed class WeekView : UserControl
         public AppointmentButton(Action<CalendarEvent> edit, bool allDay)
         {
             Style = NativeTheme.Style("CalendarEvent");
+            ToolTipService.SetInitialShowDelay(this, 220);
             ClipToBounds = true;
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             VerticalContentAlignment = VerticalAlignment.Top;
@@ -271,15 +273,32 @@ public sealed class WeekView : UserControl
             Pressed = null;
             Slot = slot;
             current = item;
-            title.Text = item.Title;
             Foreground = BorderBrush = CalendarPalette.Color(item.CalendarId);
             var description = $"{item.Title}\n{CalendarTime.Describe(item)}\n{item.Location}";
             ToolTip = description;
             System.Windows.Automation.AutomationProperties.SetName(this, description);
-            if (slot is null) return;
-            time!.Text = $"{item.Start:t} – {item.End:t}";
+            if (slot is null) { title.Text = item.Title; return; }
             Height = Math.Min(1440 - slot.StartMinute, Math.Max(20, slot.EndMinute - slot.StartMinute - 2));
             Canvas.SetTop(this, slot.StartMinute);
+        }
+
+        public void SetSlotWidth(double width)
+        {
+            Width = width;
+            var item = Slot!.Event;
+            // The week ruler uses 24-hour time. Keep just the start when the
+            // range would be cut off and omit the time if neither can fit.
+            var showTime = width >= 42 && Height >= 39;
+            time!.Visibility = showTime ? Visibility.Visible : Visibility.Collapsed;
+            time.Text = !showTime ? "" : width < 126
+                ? item.Start.ToString("HH:mm", CultureInfo.InvariantCulture)
+                : $"{item.Start:t} – {item.End:t}";
+            var narrow = width < 42;
+            var horizontal = narrow ? 1 : width < 76 ? 3 : 6;
+            Padding = new Thickness(horizontal, Height < 25 ? 1 : 3, horizontal, 1);
+            title.TextAlignment = narrow ? TextAlignment.Center : TextAlignment.Left;
+            title.TextTrimming = narrow ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+            title.Text = narrow ? StringInfo.GetNextTextElement(item.Title.TrimStart()) : item.Title;
         }
     }
 }
