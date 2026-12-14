@@ -1,6 +1,8 @@
 # Privacy policy — native Windows preview
 
-This policy describes the Daymark v0.13 Windows preview, including optional read-only Google and Microsoft connections, local app migration, reminders and tasks.
+This policy describes the Daymark v0.15 Windows preview, including optional read-only Google and Microsoft connections, local app migration, reminders and tasks.
+
+The optional Rust library computes repeat dates and timeline columns within the app. It receives day numbers, numeric repeat rules and appointment start and end positions. Titles, notes, locations and account credentials stay outside this interface. The library performs no file or network operations. The development benchmarks generate synthetic appointments in a separate test folder.
 
 ## Calendar data
 

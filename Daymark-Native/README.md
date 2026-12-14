@@ -1,6 +1,6 @@
 # Daymark native Windows preview
 
-A real Windows desktop client built with C# and WPF on .NET 10. The UI uses Windows desktop controls; there is no Electron, Chromium, WebView, local web server, or Node.js process.
+Daymark is a native Windows desktop calendar built with C# and WPF on .NET 10. The 0.15 preview introduces an optional Rust library for recurring dates and overlapping appointments. The [benchmark report and build guide](docs/ENGINE_PERFORMANCE.md) covers the Windows measurements, the shared engine and how to test both implementations.
 
 This native preview supports Month, Week, Day and Agenda views, calendar sets, tasks and time blocks, timed and all-day events, recurrence and exceptions, Quick Add, reminders, `.ics` transfer, and native backup and undo. These daily planning features work offline.
 
@@ -87,7 +87,7 @@ All-day event end dates are exclusive: to include Friday and Saturday, set the s
 
 The active direction is **Windows first**, with portable calendar logic and platform-specific interfaces. See [the roadmap](ROADMAP.md) for the implementation order and cloud/local handoff rules.
 
-**Help → About Daymark** shows the version, source commit and data location. Automated checks publish a commit-named Windows artifact without replacing a public release. Build artifacts are retained for 14 days.
+**Help → About Daymark** shows the version, source commit, active calendar engine and data location. Automated checks publish a commit-named Windows artifact without replacing a public release. Build artifacts are retained for 14 days.
 
 For manual QA, launch `Daymark.exe --test-calendar`. Its title explicitly says **Test calendar**, and its data is stored in `TestCalendar/calendar.json` beside the executable. It has a separate single-instance guard, so your personal calendar can stay open. The test folder must be writable; test data persists between launches. Do not distribute that folder with app packages.
 
@@ -96,6 +96,13 @@ Install the **.NET 10 SDK** from Microsoft's official .NET download page, then o
 ```powershell
 dotnet run --project Tests/Daymark.Tests.csproj -c Release
 dotnet run --project Windows/Daymark.Windows.csproj
+```
+
+Standard builds use C#. The Windows checks also build a Rust-enabled preview. With Rust 1.85 or later and a matching host linker installed, run the following commands to verify the library and open a separate test calendar.
+
+```powershell
+dotnet run --project Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
+dotnet run --project Windows/Daymark.Windows.csproj -c Release -p:DaymarkRust=true -- --test-calendar
 ```
 
 To produce a self-contained folder:
