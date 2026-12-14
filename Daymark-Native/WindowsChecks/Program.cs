@@ -10,8 +10,14 @@ using Daymark.Providers;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args is ["--benchmark"])
+        {
+            WindowBenchmark.Run();
+            return;
+        }
+        if (args.Length != 0) throw new ArgumentException("Expected --benchmark or no arguments.");
         var folder = Path.Combine(Path.GetTempPath(), "daymark-wpf-checks-" + Guid.NewGuid()); Directory.CreateDirectory(folder);
         try
         {
@@ -174,11 +180,17 @@ internal static class Program
             Check(closed && typeof(CalendarWindow).GetField("tray", flags)!.GetValue(trayWindow) is null, "explicit quit closes a hidden calendar and releases its tray icon");
             CheckPlanningWorkflow(folder, flags);
             window.Close(); app.Shutdown();
-            Console.WriteLine("39 Windows checks passed");
+            Console.WriteLine($"{passed} Windows checks passed");
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(folder, true); }
     }
-    private static void Check(bool result, string name) { if (!result) throw new Exception(name); Console.WriteLine("PASS " + name); }
+    private static int passed;
+    private static void Check(bool result, string name)
+    {
+        if (!result) throw new Exception(name);
+        passed++;
+        Console.WriteLine("PASS " + name);
+    }
     private static IEnumerable<Button> FindButtons(DependencyObject root) => FindElements<Button>(root);
 
     private static IEnumerable<T> FindElements<T>(DependencyObject root) where T : DependencyObject
