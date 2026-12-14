@@ -1,5 +1,12 @@
 using Daymark.Core;
 
+if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
+    throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
+if (args is ["--require-managed"] && CalendarEngine.UsingRust)
+    throw new InvalidOperationException("Expected the managed recurrence engine.");
+if (args.Length != 0 && args is not ["--require-rust"] and not ["--require-managed"])
+    throw new ArgumentException("Use --require-rust, --require-managed or no arguments.");
+Console.WriteLine(CalendarEngine.UsingRust ? "Calendar engine: Rust" : "Calendar engine: managed");
 var count = 0;
 void Test(string name, Action action) { action(); count++; Console.WriteLine($"PASS {name}"); }
 void Check(bool value) { if (!value) throw new Exception("Assertion failed"); }
@@ -12,6 +19,17 @@ try
     var store = new CalendarStore(Path.Combine(folder, "calendar.json"));
     Test("missing file starts empty", () => Check(store.Load().Events.Count == 0));
     Test("round-trip preserves all event fields", () => { store.Save(new(1, [item])); Check(store.Load().Events.Single() == item); });
+    Test("streamed backups preserve Unicode and legacy byte order marks", () =>
+    {
+        var path = Path.Combine(folder, "encoded.json");
+        var text = File.ReadAllText(store.Path);
+        foreach (var encoding in new System.Text.Encoding[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode,
+            System.Text.Encoding.BigEndianUnicode, System.Text.Encoding.UTF32, new System.Text.UTF32Encoding(true, true) })
+        {
+            File.WriteAllText(path, text, encoding);
+            Check(CalendarStore.Read(path).Events.Single() == item);
+        }
+    });
     var changed = item with { Title = "Changed", End = item.End.AddHours(1) };
     Test("save keeps previous-state backup", () => { store.Save(new(1, [changed])); Check(store.Load().Events.Single() == changed); Check(CalendarStore.Read(store.Path + ".bak").Events.Single() == item); });
     Test("invalid save leaves existing data intact", () => { Reject(() => store.Save(new(1, [changed with { End = changed.Start }]))); Check(store.Load().Events.Single() == changed); });
@@ -302,6 +320,7 @@ try
     });
     Test("corrupt file is not overwritten on load", () => { File.WriteAllText(store.Path, "bad json"); try { store.Load(); throw new Exception("Expected failure"); } catch (System.Text.Json.JsonException) { } Check(File.ReadAllText(store.Path) == "bad json"); });
     RecurrenceTests.Run(Test, Check, Reject, folder);
+    if (CalendarEngine.UsingRust) EngineParityTests.Run(Test);
     SyncPlanningTests.Run(Test, Check, Reject);
     ProviderTests.Run(Test, Check, Reject, folder);
     MigrationTests.Run(Test, Check, Reject, folder);

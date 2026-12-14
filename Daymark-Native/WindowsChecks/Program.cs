@@ -10,8 +10,31 @@ using Daymark.Providers;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args is ["--render-calendars", var destination])
+        {
+            WindowRenderCheck.Run(destination);
+            return;
+        }
+        if (args is ["--write-test-calendar", var folderPath])
+        {
+            var path = Path.Combine(Path.GetFullPath(folderPath), "TestCalendar");
+            if (Directory.Exists(path)) throw new IOException("This folder already has a test calendar.");
+            var store = new CalendarStore(Path.Combine(path, "calendar.json"));
+            store.Save(Fixture.Mixed(10_000, DateOnly.FromDateTime(DateTime.Today)));
+            if (store.Load().Events.Count != 10_000) throw new InvalidDataException("The test calendar is incomplete.");
+            return;
+        }
+        if (args is ["--benchmark"] or ["--benchmark-reduced-motion"])
+        {
+            WindowBenchmark.Run(args[0] == "--benchmark-reduced-motion");
+            return;
+        }
+        if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
+            throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
+        if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException(
+            "Expected --benchmark, --benchmark-reduced-motion, --require-rust, --write-test-calendar <folder>, --render-calendars <folder> or no arguments.");
         var folder = Path.Combine(Path.GetTempPath(), "daymark-wpf-checks-" + Guid.NewGuid()); Directory.CreateDirectory(folder);
         try
         {
@@ -53,7 +76,8 @@ internal static class Program
             Check(ReferenceEquals(cell, grid.Children[7]), "100 unchanged activations preserve the existing month visual tree");
             typeof(CalendarWindow).GetField("renderedToday", flags)!.SetValue(window, new DateOnly(2000, 1, 1));
             activate.Invoke(window, [EventArgs.Empty]);
-            Check(!ReferenceEquals(cell, grid.Children[7]), "activation still refreshes after the calendar day changes");
+            Check((DateOnly?)typeof(CalendarWindow).GetField("renderedToday", flags)!.GetValue(window) == CalendarTime.Today(TimeZoneInfo.Local)
+                && ReferenceEquals(cell, grid.Children[7]), "activation updates today's date without replacing the month cells");
             var selection = typeof(CalendarWindow).GetMethod("SelectDay", flags)!;
             var currentMonth = (DateOnly)typeof(CalendarWindow).GetField("month", flags)!.GetValue(window)!;
             var stableCell = grid.Children[7];
@@ -62,7 +86,17 @@ internal static class Program
             Check(ReferenceEquals(stableCell, grid.Children[7]) && (DateOnly)typeof(CalendarWindow).GetField("selected", flags)!.GetValue(window)! == nextDay,
                 "selecting a day within the month reuses the existing visual tree");
             selection.Invoke(window, [currentMonth.AddMonths(1)]);
-            Check(!ReferenceEquals(stableCell, grid.Children[7]), "selecting a date in another month rebuilds the visible range");
+            var newFirst = WeekLayout.StartOfWeek(currentMonth.AddMonths(1));
+            var updated = grid.Children.OfType<MonthDayButton>().ToArray();
+            Check(ReferenceEquals(stableCell, updated[0]) && updated.Length == 42 &&
+                updated.Select(c => c.Date).SequenceEqual(Enumerable.Range(0, 42).Select(newFirst.AddDays))
+                && System.Windows.Automation.AutomationProperties.GetName(updated[0]).StartsWith(newFirst.ToString("D")),
+                "month navigation reuses cells and updates their visible and accessible dates");
+            updated[12].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check((DateOnly)typeof(CalendarWindow).GetField("selected", flags)!.GetValue(window)! == newFirst.AddDays(12),
+                "a reused month cell selects its current date");
+            CheckMonthPreviews();
+            CheckTimelineReuse();
             foreach (var animations in new[] { false, true }) foreach (var highContrast in new[] { false, true }) foreach (var reduced in new[] { false, true })
                 if (NativeMotion.Allowed(animations, highContrast, reduced) != (animations && !highContrast && !reduced)) throw new Exception("Motion policy failed");
             Check(true, "Windows animation, high contrast and app reduced-motion preferences gate transitions");
@@ -174,11 +208,17 @@ internal static class Program
             Check(closed && typeof(CalendarWindow).GetField("tray", flags)!.GetValue(trayWindow) is null, "explicit quit closes a hidden calendar and releases its tray icon");
             CheckPlanningWorkflow(folder, flags);
             window.Close(); app.Shutdown();
-            Console.WriteLine("39 Windows checks passed");
+            Console.WriteLine($"{passed} Windows checks passed");
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(folder, true); }
     }
-    private static void Check(bool result, string name) { if (!result) throw new Exception(name); Console.WriteLine("PASS " + name); }
+    private static int passed;
+    private static void Check(bool result, string name)
+    {
+        if (!result) throw new Exception(name);
+        passed++;
+        Console.WriteLine("PASS " + name);
+    }
     private static IEnumerable<Button> FindButtons(DependencyObject root) => FindElements<Button>(root);
 
     private static IEnumerable<T> FindElements<T>(DependencyObject root) where T : DependencyObject
@@ -208,6 +248,13 @@ internal static class Program
         planner.Show();
         PumpUntil(() => planner.IsLoaded);
         var type = typeof(CalendarWindow);
+        Check(!File.Exists(Path.Combine(planningFolder, "accounts.sqlite")) &&
+            type.GetField("accountService", flags)!.GetValue(planner) is null,
+            "opening a local calendar leaves the account database uncreated");
+        var openCache = (Task<AccountService>)type.GetMethod("OpenAccountCacheAsync", flags)!.Invoke(planner, null)!;
+        PumpUntil(() => openCache.IsCompleted);
+        Check(openCache.GetAwaiter().GetResult().Read().Count == 0 && File.Exists(Path.Combine(planningFolder, "accounts.sqlite")),
+            "first use can initialize a new account cache on demand");
         var views = (Dictionary<CalendarViewMode, RadioButton>)type.GetField("viewButtons", flags)!.GetValue(planner)!;
         var content = (ContentControl)type.GetField("calendarContent", flags)!.GetValue(planner)!;
         views[CalendarViewMode.Agenda].IsChecked = true;
@@ -225,6 +272,19 @@ internal static class Program
         selector.SelectedIndex = 0;
         Check(AgendaList().Items.Count == 4 && settings.Load().ActiveSetId is null, "switching to all calendars restores events and due tasks in Agenda");
 
+        foreach (var mode in new[] { CalendarViewMode.Week, CalendarViewMode.Day })
+        {
+            views[mode].IsChecked = true;
+            planner.UpdateLayout();
+            var timeline = (WeekView)content.Content;
+            var appointments = FindButtons(timeline).Where(b => b.Parent is Canvas).OrderBy(Canvas.GetLeft).ToArray();
+            Check(appointments.Length == 2 && appointments[0].Parent == appointments[1].Parent &&
+                  appointments[0].ActualWidth > 0 && Math.Abs(appointments[0].ActualWidth - appointments[1].ActualWidth) < 1 &&
+                  Canvas.GetLeft(appointments[0]) + appointments[0].ActualWidth <= Canvas.GetLeft(appointments[1]) &&
+                  appointments.All(b => Canvas.GetTop(b) == 9 * 60 && b.IsVisible),
+                $"{mode} view displays simultaneous appointments side by side at the correct hour");
+        }
+        views[CalendarViewMode.Agenda].IsChecked = true;
         type.GetMethod("MoveEvent", flags)!.Invoke(planner, [workEvent, day.AddDays(1), new TimeOnly(14, 15)]);
         Check(store.Load().Events.Single(item => item.Id == workEvent.Id).Start == day.AddDays(1).ToDateTime(new TimeOnly(14, 15)) &&
             store.Load().TaskList.Single() == task, "the reschedule action saves the new start and preserves task data");
@@ -256,6 +316,83 @@ internal static class Program
         for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
             foreach (var child in FindVisualElements<T>(System.Windows.Media.VisualTreeHelper.GetChild(root, index))) yield return child;
     }
+    private static void CheckMonthPreviews()
+    {
+        var date = new DateOnly(2026, 11, 4);
+        var start = date.ToDateTime(new TimeOnly(9, 0));
+        var item = new CalendarEvent(Guid.NewGuid(), "Original title", start, start.AddHours(1));
+        var cell = new MonthDayButton(_ => { });
+        using var host = new WindowLifetime(new Window { Content = cell, Width = 210, Height = 200, ShowInTaskbar = false });
+        cell.Update(date, true, false, true, [item]);
+        host.Window.Show();
+        host.Window.UpdateLayout();
+        var preview = FindElements<TextBlock>(cell).Single(t => t.Text == item.Title);
+        cell.Update(date.AddMonths(1), true, false, false, [item with { Title = "Changed title" }]);
+        Check(preview.Text == "Changed title" && (string?)preview.ToolTip == "Changed title",
+            "month previews refresh their event text and tooltip when reused");
+        cell.Update(date.AddMonths(2), true, true, false, []);
+        Check(preview.Text == "" && preview.ToolTip is null && !preview.IsVisible &&
+            System.Windows.Automation.AutomationProperties.GetName(cell).Contains("0 events"),
+            "cleared previews do not expose titles from the previous month");
+    }
+    private static void CheckTimelineReuse()
+    {
+        var first = new DateOnly(2026, 11, 2);
+        var next = first.AddDays(7);
+        CalendarEvent Meeting(DateOnly day, string title, int hour) => new(Guid.NewGuid(), title,
+            day.ToDateTime(new TimeOnly(hour, 0)), day.ToDateTime(new TimeOnly(hour + 1, 0)));
+        CalendarEvent Holiday(DateOnly day, string title) => new(Guid.NewGuid(), title,
+            day.ToDateTime(TimeOnly.MinValue), day.AddDays(1).ToDateTime(TimeOnly.MinValue), AllDay: true);
+        var old = Meeting(first, "Old meeting", 8);
+        var fresh = Meeting(next, "Fresh meeting", 10);
+        var holiday = Holiday(next, "Fresh holiday");
+        var opened = new List<CalendarEvent>();
+        var chosen = new List<DateOnly>();
+        var view = new WeekView(new(3, [old, Holiday(first, "Old holiday")]), first, chosen.Add, opened.Add,
+            (_, _) => { }, 360, moveEvent: (_, _, _) => { }, canMove: item => item.Id == old.Id);
+        using var host = new WindowLifetime(new Window { Content = view, Width = 850, Height = 580, ShowInTaskbar = false });
+        host.Window.Show();
+        PumpUntil(() => view.VerticalOffset == 360);
+        Button Find(string text) => FindButtons(view).Single(button =>
+            System.Windows.Automation.AutomationProperties.GetName(button).StartsWith(text, StringComparison.Ordinal));
+        var timed = Find("Old meeting");
+        var allDay = Find("Old holiday");
+        var heading = Find($"Select {first:D}");
+        view.Update(new(3, [fresh, holiday]), next, first);
+        host.Window.UpdateLayout();
+        Check(view.First == next && ReferenceEquals(timed, Find("Fresh meeting")) &&
+              ReferenceEquals(allDay, Find("Fresh holiday")) && ReferenceEquals(heading, Find($"Select {next:D}")) &&
+              Canvas.GetTop(timed) == 600 && view.VerticalOffset == 360 &&
+              timed.ToolTip is string tip && tip.StartsWith("Fresh meeting", StringComparison.Ordinal),
+            "timeline paging preserves scroll and refreshes timed and all-day accessibility, labels and positions");
+        foreach (var button in new[] { timed, allDay, heading }) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(opened.SequenceEqual([fresh, holiday]) && chosen.SequenceEqual([next]),
+            "reused timeline buttons open only the current event and date");
+        var together = new[] { fresh, Meeting(next, "Pairing", 10), Meeting(next, "Design", 10),
+            Meeting(next, "📌 Planning", 10) };
+        view.Update(new(3, [.. together]), next, first);
+        host.Window.UpdateLayout();
+        var pin = Find("📌 Planning");
+        var labels = FindElements<TextBlock>(pin).ToArray();
+        Check(pin.Width < 42 && labels[0].Text == "📌" && labels[1].Visibility == Visibility.Collapsed &&
+            pin.ToolTip is string details && details.Contains("📌 Planning"),
+            "narrow overlaps keep the first complete character and expose full details");
+        var shortItem = fresh with { End = fresh.Start.AddMinutes(5) };
+        view.Update(new(3, [shortItem]), next, first);
+        host.Window.UpdateLayout();
+        labels = FindElements<TextBlock>(Find("Fresh meeting")).ToArray();
+        Check(labels[0].Text == fresh.Title && labels[1].Visibility == Visibility.Collapsed,
+            "a reused short slot restores its full title without clipping another time line");
+        view.Update(new(3, [fresh]), next, first);
+        host.Window.UpdateLayout();
+        labels = FindElements<TextBlock>(Find("Fresh meeting")).ToArray();
+        Check(labels[1].Visibility == Visibility.Visible && labels[1].Text == "10:00",
+            "a regular week slot restores its start time after a dense overlap");
+        view.Update(CalendarDocument.Empty(), next, first);
+        host.Window.UpdateLayout();
+        Check(timed.Parent is null && allDay.Parent is null && !FindButtons(view).Any(b => b.Parent is Canvas),
+            "an empty page removes old appointments from the timeline");
+    }
     private static void CheckAccountCoverage(string folder, BindingFlags flags)
     {
         var accountFolder = Path.Combine(folder, "coverage");
@@ -268,6 +405,13 @@ internal static class Program
         var timestamp = new DateTime(2026, 11, 11, 15, 42, 0, DateTimeKind.Utc);
         cache.Commit(account, [downloaded, newCalendar], [new(account, downloaded, timestamp.Date, timestamp.Date.AddDays(7), [], timestamp)]);
         cache.SaveDiscovery(second, []);
+        var cachedWindow = new CalendarWindow(new CalendarStore(Path.Combine(accountFolder, "calendar.json")), CalendarDocument.Empty(), true);
+        cachedWindow.Show();
+        var startup = typeof(CalendarWindow).GetField("accountStartup", flags)!;
+        PumpUntil(() => startup.GetValue(cachedWindow) is Task { IsCompleted: true });
+        Check(((IReadOnlyList<CachedCalendar>)typeof(CalendarWindow).GetField("providerCalendars", flags)!.GetValue(cachedWindow)!).Count == 1,
+            "startup still restores an existing connected calendar without opening Accounts");
+        cachedWindow.Close();
         var service = new AccountService(accountFolder);
         var dialog = new AccountsDialog(service);
         using var lifetime = new WindowLifetime(dialog);

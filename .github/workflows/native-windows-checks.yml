@@ -9,20 +9,88 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
+  shared-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.403'
-      - name: Test calendar core
-        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release
+      - name: Check and test the portable Rust library
+        working-directory: Daymark-Native/Engine
+        run: |
+          cargo test --locked --offline --release
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo fmt --check
+      - name: Check the portable C interface against the shared library
+        working-directory: Daymark-Native/Engine
+        run: |
+          cargo build --release --locked --offline
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/abi.c -Ltarget/release -ldaymark_engine -o target/abi-check
+          LD_LIBRARY_PATH=target/release target/abi-check
+      - name: Exercise the native interface from .NET on Linux
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - name: Test the managed calendar core
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -- --require-managed
+      - name: Verify recurrence and layout parity with the Windows Rust library
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
+      - name: Verify managed fallback with disabled, missing and unreadable Rust libraries
+        shell: pwsh
+        run: |
+          $tests = 'Daymark-Native/Tests/bin/Release/net10.0'
+          $env:DAYMARK_ENGINE = 'managed'
+          dotnet (Join-Path $tests 'Daymark.Tests.dll') --require-managed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:DAYMARK_ENGINE
+          $copy = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'daymark-no-native-engine')
+          Get-ChildItem -LiteralPath $tests | Where-Object Name -ne 'daymark_engine.dll' | Copy-Item -Destination $copy.FullName -Recurse
+          dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType File -Path (Join-Path $copy.FullName 'daymark_engine.dll') | Out-Null
+          dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
       - name: Test native efficiency and protected account storage
-        run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release
+        run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
+      - name: Compare the Windows pixels across both engines
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Rendering.ps1
+      - name: Compare Windows first content and all four views with and without Rust
+        if: github.event_name != 'workflow_dispatch'
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Windows.ps1 -Rounds 2
+      - name: Compare managed and Rust results across all benchmark workloads
+        if: github.event_name != 'workflow_dispatch'
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Engines.ps1 -Rounds 1
+      - name: Check out the 0.14 Windows client for the 0.15 migration
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 20e1900b7e11cb5512bccb7b01ddd3e7a00dee3d
+          path: previous
+          sparse-checkout: Daymark-Native
+          persist-credentials: false
+      - name: Compare the previous release, managed fallback and Rust engine
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          dotnet build previous/Daymark-Native/Core/Daymark.Core.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Daymark-Native/Build/Compare-Engines.ps1 -BaselineCore previous/Daymark-Native/Core/bin/Release/net10.0/Daymark.Core.dll -Rounds 5
+      - name: Measure the 0.14 and current Windows interfaces in six rounds
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Windows.ps1 -BaselineWindows previous/Daymark-Native/Windows/Daymark.Windows.csproj -Rounds 6
       - name: Publish identifiable Windows build
-        run: dotnet publish Daymark-Native/Windows/Daymark.Windows.csproj -c Release -r win-x64 --self-contained true -p:SourceRevisionId=${{ github.sha }} -o artifacts/windows
+        run: dotnet publish Daymark-Native/Windows/Daymark.Windows.csproj -c Release -r win-x64 --self-contained true -p:DaymarkRust=true -p:SourceRevisionId=${{ github.sha }} -o artifacts/windows
       - name: Include application and runtime licenses
         shell: pwsh
         run: |
@@ -40,7 +108,10 @@ jobs:
           }
       - name: Measure unattended test-calendar idle CPU
         shell: pwsh
-        run: ./Daymark-Native/Build/Measure-Idle.ps1 -Executable artifacts/windows/Daymark.exe -OutputPath artifacts/idle-cpu.json
+        run: ./Daymark-Native/Build/Measure-Idle.ps1 -Executable artifacts/windows/Daymark.exe -OutputPath artifacts/idle-cpu.json -Relaunches 2
+      - name: Measure idle CPU with 10,000 saved appointments
+        shell: pwsh
+        run: ./Daymark-Native/Build/Measure-Idle.ps1 -Executable artifacts/windows/Daymark.exe -OutputPath artifacts/idle-populated.json -Relaunches 2 -Populated
       - name: Verify metadata, documentation and checksums
         shell: pwsh
         run: ./Daymark-Native/Build/Verify-Package.ps1 -PackagePath artifacts/windows -Commit '${{ github.sha }}' -RunId '${{ github.run_id }}'

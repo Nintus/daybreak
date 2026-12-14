@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Daymark.Core;
 
 public enum RecurrenceFrequency { Daily, Weekly, Monthly, Yearly }
@@ -43,26 +45,34 @@ public static class Recurrence
     {
         if (days is < 1 or > 1096 || first.DayNumber > DateOnly.MaxValue.DayNumber - days)
             throw new ArgumentOutOfRangeException(nameof(days));
+        var useRust = CalendarEngine.UsingRust;
         var from = first.ToDateTime(TimeOnly.MinValue);
         var through = from.AddDays(days);
+        // A calendar's display offset is always less than a day. Reject distant UTC
+        // instants before converting them or copying the event for this view.
+        var earliestUtcEnd = from.Ticks - TimeSpan.TicksPerDay;
+        var latestUtcStart = through.Ticks + TimeSpan.TicksPerDay;
         var output = new List<CalendarEvent>();
         var exceptions = document.Events.Where(e => e.SeriesId is not null).ToLookup(e => e.SeriesId!.Value);
         void Add(CalendarEvent item)
         {
             if (item.IsCancelled || hiddenCalendars?.Contains(item.CalendarId) == true) return;
+            if (item.TimeZoneId is not null && (item.EndUtc!.Value.Ticks <= earliestUtcEnd || item.StartUtc!.Value.Ticks >= latestUtcStart)) return;
             var local = CalendarTime.InZone(item, displayZone);
             if (local.Start >= through || local.End <= from) return;
             if (output.Count >= 100000) throw new InvalidDataException("Too many occurrences in this view. Use a shorter date range.");
             output.Add(local);
         }
-        foreach (var item in document.Events.Where(e => e.SeriesId is null))
+        foreach (var item in document.Events)
         {
+            if (item.SeriesId is not null) continue;
             if (item.Recurrence is null) { Add(item); continue; }
             item.Recurrence.Validate(item.Start);
             if (hiddenCalendars?.Contains(item.CalendarId) == true) continue;
-            var overrides = exceptions[item.Id].ToDictionary(e => e.OriginalStart!.Value);
+            var overrides = exceptions.Contains(item.Id) ? exceptions[item.Id].ToDictionary(e => e.OriginalStart!.Value) : null;
             // A moved exception can fall inside this range while its original date falls outside it.
-            foreach (var replacement in overrides.Values) Add(replacement);
+            if (overrides is not null)
+                foreach (var replacement in overrides.Values) Add(replacement);
             var zone = item.TimeZoneId is null ? null : CalendarTime.FindZone(item.TimeZoneId);
             // A series repeats its source wall-clock schedule. Its seed UTC instants
             // supply elapsed duration; a timezone-rule update must not move every 9am meeting.
@@ -72,24 +82,41 @@ public static class Recurrence
             var lookback = (int)Math.Min(3660000, Math.Ceiling(duration.TotalDays) + 2);
             var earliest = DateOnly.FromDayNumber(Math.Max(0, first.DayNumber - lookback));
             var latest = DateOnly.FromDayNumber(Math.Min(DateOnly.MaxValue.DayNumber, first.DayNumber + days + 2));
+            var choice = zone is null ? null : CalendarTime.ChoiceFor(item.StartUtc, zone);
+            var time = TimeOnly.FromDateTime(sourceStart);
             var ordinal = 0;
-            foreach (var date in Candidates(sourceStart, item.Recurrence, item.Recurrence.Count is null ? earliest : DateOnly.FromDateTime(sourceStart), latest))
+            var seed = DateOnly.FromDateTime(sourceStart);
+            if (seed > latest) continue;
+            // A missing local hour never consumes COUNT. If even a series with
+            // no skipped dates cannot run out in this window, we can jump ahead.
+            // Near its end a zoned series must still count valid times from the seed.
+            var checkLimit = item.Recurrence.Count is { } limit && CandidateUpperBound(seed, item.Recurrence, latest) > limit;
+            var countInEngine = checkLimit && useRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
+            var start = checkLimit && !countInEngine ? seed : earliest;
+            var candidates = useRust
+                ? CalendarEngine.Candidates(seed, item.Recurrence, start, latest, countInEngine)
+                : ManagedCandidates(seed, item.Recurrence, start, latest);
+            foreach (var date in candidates)
             {
-                var wall = date.ToDateTime(TimeOnly.FromDateTime(sourceStart));
+                var wall = date.ToDateTime(time);
                 if (zone is not null && zone.IsInvalidTime(wall)) continue; // RFC-style skipped local dates don't consume COUNT.
                 ordinal++;
-                if (item.Recurrence.Count is { } count && ordinal > count) break;
-                if (overrides.ContainsKey(wall)) continue;
-                var occurrence = item with { Recurrence = null, SeriesId = item.Id, OriginalStart = wall, Start = wall };
+                if (!countInEngine && item.Recurrence.Count is { } count && ordinal > count) break;
+                // Historical dates can consume COUNT without allocating past events.
+                if (date < earliest || overrides?.ContainsKey(wall) == true) continue;
+                CalendarEvent occurrence;
                 try
                 {
-                    if (zone is null) occurrence = occurrence with { End = wall.Add(duration) };
+                    if (zone is null)
+                    {
+                        if (wall >= through || wall.Ticks + duration.Ticks <= from.Ticks) continue;
+                        occurrence = item with { Recurrence = null, SeriesId = item.Id, OriginalStart = wall, Start = wall, End = wall.Add(duration) };
+                    }
                     else
                     {
-                        var choice = CalendarTime.ChoiceFor(item.StartUtc, zone) ?? RepeatedTimeChoice.Earlier;
-                        var utc = CalendarTime.Resolve(wall, zone, choice);
+                        var utc = CalendarTime.Resolve(wall, zone, choice ?? RepeatedTimeChoice.Earlier);
                         var end = utc.Add(duration);
-                        occurrence = occurrence with { StartUtc = utc, EndUtc = end,
+                        occurrence = item with { Recurrence = null, SeriesId = item.Id, OriginalStart = wall, Start = wall, StartUtc = utc, EndUtc = end,
                             End = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(end, zone), DateTimeKind.Unspecified) };
                     }
                 }
@@ -100,9 +127,24 @@ public static class Recurrence
         return document with { Events = output };
     }
 
-    private static IEnumerable<DateOnly> Candidates(DateTime start, RecurrenceRule rule, DateOnly first, DateOnly last)
+    // Incomplete weeks, absent month days and DST gaps can only reduce this bound.
+    internal static int CandidateUpperBound(DateOnly seed, RecurrenceRule rule, DateOnly last)
     {
-        var seed = DateOnly.FromDateTime(start);
+        if (last < seed) return 0;
+        var days = last.DayNumber - seed.DayNumber;
+        var years = last.Year - seed.Year;
+        return rule.Frequency switch
+        {
+            RecurrenceFrequency.Daily => days / rule.Interval + 1,
+            RecurrenceFrequency.Weekly => ((days + seed.DayNumber % 7) / (7 * rule.Interval) + 1) *
+                Math.Max(1, BitOperations.PopCount((uint)rule.Weekdays)),
+            RecurrenceFrequency.Monthly => (years * 12 + last.Month - seed.Month) / rule.Interval + 1,
+            _ => years / rule.Interval + 1
+        };
+    }
+
+    internal static IEnumerable<DateOnly> ManagedCandidates(DateOnly seed, RecurrenceRule rule, DateOnly first, DateOnly last)
+    {
         var end = rule.Until is { } until && until < last ? until : last;
         if (end < seed) yield break;
         if (rule.Frequency is RecurrenceFrequency.Daily or RecurrenceFrequency.Weekly)

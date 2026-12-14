@@ -5,6 +5,13 @@ Keep all of the supplied DLLs and other files beside the EXE.
 No browser, Node.js, pnpm, or separate .NET installation is required.
 Windows 10/11 x64 only. This preview is unsigned.
 
+To explore without changing your everyday calendar, use the Open Test Calendar
+shortcut when provided, or run Daymark.exe --test-calendar.
+Check that the window says Test calendar. Test data stays in TestCalendar beside the app.
+Help > About Daymark shows which engine handles repeat dates and timeline layout.
+The Rust preview falls back to C# if its optional library cannot load.
+See docs/ENGINE_PERFORMANCE.md for benchmarks and testing instructions.
+
 Your native calendar is stored separately from the web app:
 %LOCALAPPDATA%\DaymarkNative\calendar.json
 The previous save is calendar.json.bak. Use File > Save backup for a separate copy.
@@ -34,10 +41,6 @@ Compatible appearance and default event-duration settings are optional.
 Use File > Calendar accounts to sign back into imported Google/Microsoft
 profiles. iCloud/CalDAV profiles are saved pending support. See docs/IMPORT.md
 for export requirements, supported recurrence rules and migration limits.
-
-For isolated testing, use the Open Test Calendar shortcut when provided, or run:
-Daymark.exe --test-calendar
-This keeps test events/preferences separate from your personal calendar.
 
 This package is unsigned. Read docs/CODE_SIGNING.md and docs/PRIVACY.md.
 SignPath acceptance and signing integration are pending.

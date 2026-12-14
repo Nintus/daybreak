@@ -16,6 +16,14 @@ public static class WeekLayout
             .Select(e => new WeekSlot(e, Math.Max(0, (e.Start - start).TotalMinutes),
                 Math.Min(1440, (e.End - start).TotalMinutes), 0, 1))
             .OrderBy(e => e.StartMinute).ThenByDescending(e => e.EndMinute).ThenBy(e => e.Event.Id).ToList();
+        if (slots.Count < 2) return slots;
+        if (!CalendarEngine.UsingRust || slots.Count > 100_000) return ManagedColumns(slots);
+        CalendarEngine.AssignColumns(slots);
+        return slots;
+    }
+
+    internal static List<WeekSlot> ManagedColumns(List<WeekSlot> slots)
+    {
         var result = new List<WeekSlot>();
         var group = new List<WeekSlot>();
         var columnEnds = new List<double>();

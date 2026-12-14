@@ -25,6 +25,7 @@ public static class Program
             MessageBox.Show("Daymark is already running. Open it from its window or the notification area.", "Daymark");
             return;
         }
+        ZoneChoice.Preload();
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var dataDirectory = testCalendar ? Path.Combine(AppContext.BaseDirectory, "TestCalendar")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DaymarkNative");
@@ -66,6 +67,7 @@ public sealed partial class CalendarWindow : Window
     private bool refreshing;
     private DateOnly? renderedToday;
     private (DateOnly First, CalendarViewMode Mode)? renderedRange;
+    private long? lastTransition;
     private readonly System.Windows.Threading.DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly HashSet<string> hiddenCalendars = new(StringComparer.Ordinal);
     private readonly System.Windows.Controls.WrapPanel calendarFilters = new();
@@ -75,7 +77,8 @@ public sealed partial class CalendarWindow : Window
         this.store = store;
         history = new CalendarHistory(document);
         this.document = history.Current;
-        displayed = this.document.InZone(displayZone);
+        // Refresh projects just the visible range after the layout is initialized.
+        displayed = CalendarDocument.Empty();
         month = new DateOnly(selected.Year, selected.Month, 1);
         Title = "Daymark" + (testCalendar ? " — Test calendar" : "");
         Width = 1240; Height = 820; MinWidth = 860; MinHeight = 620;
@@ -104,7 +107,7 @@ public sealed partial class CalendarWindow : Window
         searchDelay.Tick += (_, _) => { searchDelay.Stop(); RefreshAgenda(); NativeMotion.Reveal(agenda); };
         Closed += (_, _) => searchDelay.Stop();
         InitializeReminders(testCalendar);
-        Loaded += async (_, _) => await LoadAccountsAsync();
+        Loaded += (_, _) => accountStartup ??= LoadAccountsAsync();
         InputBindings.Add(new KeyBinding(new ActionCommand(() => { search.Focus(); search.SelectAll(); }), Key.F, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new ActionCommand(GoToDate), Key.G, ModifierKeys.Control));
         Refresh();
@@ -162,7 +165,9 @@ public sealed partial class CalendarWindow : Window
             monthTitle.Text = viewMode == CalendarViewMode.Day ? selected.ToString("ddd, MMM d, yyyy")
                 : $"{first:MMM d} – {first.AddDays(6):MMM d, yyyy}";
             monthTitle.FontSize = 20;
-            calendarContent.Content = new WeekView(displayed, selected,
+            if (calendarContent.Content is WeekView existing && existing.SingleDay == (viewMode == CalendarViewMode.Day))
+                existing.Update(displayed, selected, renderedToday.Value);
+            else calendarContent.Content = new WeekView(displayed, selected,
                 date => { selected = date; month = new(date.Year, date.Month, 1); search.Clear(); Refresh(); },
                 item => ShowEditor(item),
                 (date, time) => { selected = date; month = new(date.Year, date.Month, 1); search.Clear(); Refresh(); ShowEditor(null, time); },
@@ -178,8 +183,16 @@ public sealed partial class CalendarWindow : Window
         undoItem.Header = history.CanUndo ? $"_Undo {history.UndoDescription}" : "_Undo";
         redoItem.Header = history.CanRedo ? $"_Redo {history.RedoDescription}" : "_Redo";
         CommandManager.InvalidateRequerySuggested();
+        // Avoid restarting the compositor on each click while paging rapidly.
+        // Single steps retain the regular transition, with no timer when idle.
+        if (transition)
+        {
+            var now = Environment.TickCount64;
+            if (lastTransition is { } previous && now - previous < 200) NativeMotion.Stop(calendarContent);
+            else NativeMotion.Reveal(calendarContent);
+            lastTransition = now;
+        }
         renderedRange = nextRange;
-        if (transition) NativeMotion.Reveal(calendarContent);
     }
     private void SelectDay(DateOnly date)
     {
@@ -194,18 +207,32 @@ public sealed partial class CalendarWindow : Window
     }
     private void RefreshMonth()
     {
-        days.Children.Clear(); monthTitle.Text = month.ToString("MMMM yyyy");
-        var labels = new[] { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
-        for (var i = 0; i < 7; i++) { var label = new TextBlock { Text = labels[i], FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(4, 0, 4, 12), Foreground = NativeTheme.Muted }; Grid.SetColumn(label, i); days.Children.Add(label); }
-        var start = month.AddDays(-(((int)month.DayOfWeek + 6) % 7));
+        monthTitle.Text = month.ToString("MMMM yyyy");
+        if (days.Children.Count == 0)
+        {
+            var labels = new[] { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
+            for (var i = 0; i < labels.Length; i++)
+            {
+                var label = new TextBlock { Text = labels[i], FontSize = 10, FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(4, 0, 4, 12) };
+                Grid.SetColumn(label, i);
+                days.Children.Add(label);
+            }
+            for (var i = 0; i < 42; i++)
+            {
+                var cell = new MonthDayButton(SelectDay);
+                Grid.SetRow(cell, i / 7 + 1);
+                Grid.SetColumn(cell, i % 7);
+                days.Children.Add(cell);
+            }
+        }
+        var start = WeekLayout.StartOfWeek(month);
         var visibleDays = displayed.Days(start, 42);
-        for (var i = 0; i < 42; i++)
+        for (var i = 0; i < visibleDays.Count; i++)
         {
             var date = start.AddDays(i);
-            var items = visibleDays[i];
-            var button = new MonthDayButton(date, date.Month == month.Month, date == selected, date == renderedToday, items,
-                () => SelectDay(date));
-            Grid.SetRow(button, i / 7 + 1); Grid.SetColumn(button, i % 7); days.Children.Add(button);
+            var cell = (MonthDayButton)days.Children[i + 7];
+            cell.Update(date, date.Month == month.Month, date == selected, date == renderedToday, visibleDays[i]);
         }
     }
     private void RefreshAgenda()

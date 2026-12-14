@@ -149,9 +149,20 @@ public sealed class CalendarStore(string path)
     public static CalendarDocument Read(string path) => ReadDocument(path).Upgrade();
     private static CalendarDocument ReadDocument(string path)
     {
-        if (new FileInfo(path).Length > 20_000_000) throw new InvalidDataException("Choose a backup under 20 MB.");
-        var document = JsonSerializer.Deserialize<CalendarDocument>(File.ReadAllText(path), JsonOptions)
-            ?? throw new InvalidDataException("The calendar file is empty.");
+        using var input = File.OpenRead(path);
+        if (input.Length > 20_000_000) throw new InvalidDataException("Choose a backup under 20 MB.");
+        // Read Daymark's UTF-8 directly. Older hand-edited backups may have a
+        // UTF-16 or UTF-32 byte order mark, which File.ReadAllText recognized.
+        var first = input.ReadByte();
+        input.Position = 0;
+        CalendarDocument? document;
+        if (first is 0xFF or 0xFE or 0x00)
+        {
+            using var reader = new StreamReader(input, detectEncodingFromByteOrderMarks: true);
+            document = JsonSerializer.Deserialize<CalendarDocument>(reader.ReadToEnd(), JsonOptions);
+        }
+        else document = JsonSerializer.Deserialize<CalendarDocument>(input, JsonOptions);
+        if (document is null) throw new InvalidDataException("The calendar file is empty.");
         document.Validate();
         return document;
     }

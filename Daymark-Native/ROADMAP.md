@@ -4,7 +4,11 @@ Daymark aims to replace a paid everyday calendar, with the speed, reliability an
 
 ## Architecture decision
 
-Use C# / WPF for Windows. Keep calendar rules, storage, recurrence, timezone handling, search and provider contracts in portable libraries without WPF dependencies. Keep window management, accessibility, notifications, credentials and lifecycle in the Windows client. Reuse behavior and test fixtures across future clients; do not promise the same UI code on every platform.
+Keep the Windows application in C# and WPF. Window management, accessibility, notifications, credentials and lifecycle belong to each platform. Share calendar logic through portable libraries with a common test suite.
+
+The 0.15 preview uses a small Rust library for generating repeat dates and arranging overlapping appointments. Its versioned C interface lets future clients reuse those rules. The .NET core continues to resolve time zones, moved and cancelled occurrences, storage, search and provider data. Keep a working C# fallback while testing the Rust build. See [engine boundaries, measurements and reproduction steps](docs/ENGINE_PERFORMANCE.md).
+
+Before making Rust the default, verify release packaging and signing on supported architectures, run representative connected calendars and investigate slow navigation and load outliers. For each further move, compare the same input and ordered results under both engines. Prioritize operations that benefit another platform or measurably reduce work. Preserve local clock choices and exception identities across daylight-saving transitions before moving any time-zone logic.
 
 GitHub is the source of truth for cloud and local development. Work on branches and review changes through pull requests. Cloud runs automated checks and builds; local Windows verifies the actual WPF application. About shows the version and source commit. Each CI build has a commit-named downloadable artifact. Shipping updates to users will need separate signing, installers, update delivery and platform testing; committing code does not update installed apps.
 

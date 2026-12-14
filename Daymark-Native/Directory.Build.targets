@@ -1,0 +1,22 @@
+<Project>
+  <!-- Opt in at the executable boundary. Ordinary .NET builds require no Rust toolchain. -->
+  <PropertyGroup Condition="'$(DaymarkRust)' == 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')">
+    <DaymarkEngineDir>$(MSBuildThisFileDirectory)Engine</DaymarkEngineDir>
+    <DaymarkEngineName Condition="$([MSBuild]::IsOSPlatform('Windows'))">daymark_engine.dll</DaymarkEngineName>
+    <DaymarkEngineName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libdaymark_engine.so</DaymarkEngineName>
+    <DaymarkEngineName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libdaymark_engine.dylib</DaymarkEngineName>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DaymarkEngineDir)' != ''">
+    <RuntimeHostConfigurationOption Include="Daymark.RustEngine" Value="true" />
+    <None Include="$(DaymarkEngineDir)/target/release/$(DaymarkEngineName)" Link="$(DaymarkEngineName)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildDaymarkEngine" BeforeTargets="PrepareForBuild"
+          Condition="'$(DaymarkEngineDir)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(DaymarkEngineName)' == ''" Text="The Rust calendar engine requires a supported host OS." />
+    <Error Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkPortableRuntimeIdentifier)'"
+           Text="Build the Rust preview on the target OS and architecture. This SDK targets $(NETCoreSdkPortableRuntimeIdentifier), not $(RuntimeIdentifier)." />
+    <Error Condition="'$(CARGO_BUILD_TARGET)' != ''" Text="Unset CARGO_BUILD_TARGET to build the Rust preview for the local host." />
+    <Exec WorkingDirectory="$(DaymarkEngineDir)" Command="cargo build --release --locked --offline --target-dir target" />
+  </Target>
+</Project>

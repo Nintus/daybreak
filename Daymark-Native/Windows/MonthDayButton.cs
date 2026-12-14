@@ -7,9 +7,48 @@ namespace Daymark.Windows;
 
 internal sealed class MonthDayButton : Button
 {
-    public DateOnly Date { get; }
-    private readonly bool inMonth, today;
-    private readonly TextBlock dateLabel;
+    public DateOnly Date { get; private set; }
+    private bool inMonth, today;
+    private readonly TextBlock dateLabel = new() { FontSize = 13,
+        VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Border dateBadge = new() { Width = 26, Height = 26, CornerRadius = new CornerRadius(13),
+        HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBlock count = new() { FontSize = 10, Foreground = NativeTheme.Muted, VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed, ToolTip = "Select this day to see the full schedule." };
+    private readonly StackPanel list = new() { ClipToBounds = true };
+    private IReadOnlyList<CalendarEvent> events = [];
+    private int slots;
+
+    public MonthDayButton(Action<DateOnly> select)
+    {
+        Style = NativeTheme.Style("CalendarDay");
+        Padding = new Thickness(8);
+        Margin = new Thickness(0);
+        ClipToBounds = true;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        var content = new Grid();
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition());
+        var heading = new DockPanel { Height = 28 };
+        DockPanel.SetDock(count, Dock.Right);
+        heading.Children.Add(count);
+        dateBadge.Child = dateLabel;
+        heading.Children.Add(dateBadge);
+        content.Children.Add(heading);
+        Grid.SetRow(list, 1);
+        content.Children.Add(list);
+        Content = content;
+        SizeChanged += (_, e) =>
+        {
+            var available = Math.Clamp((int)((e.NewSize.Height - 44) / 18), 0, 3);
+            if (slots == available) return;
+            slots = available;
+            UpdatePreviews();
+        };
+        Click += (_, _) => select(Date);
+    }
+
     public void SelectDay(bool selected)
     {
         Background = selected ? NativeTheme.Soft : inMonth ? NativeTheme.Surface : NativeTheme.Subtle;
@@ -17,48 +56,48 @@ internal sealed class MonthDayButton : Button
         BorderThickness = selected && SystemParameters.HighContrast ? new Thickness(2) : new Thickness(0, 0, 1, 1);
         dateLabel.FontWeight = today || selected ? FontWeights.SemiBold : FontWeights.Normal;
     }
-    public MonthDayButton(DateOnly date, bool inMonth, bool selected, bool today,
-        IReadOnlyList<CalendarEvent> events, Action select)
+
+    public void Update(DateOnly date, bool inMonth, bool selected, bool today, IReadOnlyList<CalendarEvent> events)
     {
-        Date = date; this.inMonth = inMonth; this.today = today;
-        Style = NativeTheme.Style("CalendarDay");
-        Padding = new Thickness(8); Margin = new Thickness(0); ClipToBounds = true;
-        HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch;
-        BorderBrush = NativeTheme.Line; BorderThickness = new Thickness(0, 0, 1, 1);
-        if (selected && SystemParameters.HighContrast) { BorderBrush = NativeTheme.Accent; BorderThickness = new Thickness(2); }
-        Background = selected ? NativeTheme.Soft : inMonth ? NativeTheme.Surface : NativeTheme.Subtle;
-        var content = new Grid(); content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition());
-        var heading = new DockPanel { Height = 28 };
-        var count = new TextBlock { Text = events.Count.ToString(), FontSize = 10, Foreground = NativeTheme.Muted,
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
-        DockPanel.SetDock(count, Dock.Right); heading.Children.Add(count);
-        dateLabel = new TextBlock { Text = date.Day.ToString(), FontSize = 13, FontWeight = today || selected ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = today ? NativeTheme.OnAccent : inMonth ? NativeTheme.Ink : NativeTheme.Muted,
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        heading.Children.Add(new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), HorizontalAlignment = HorizontalAlignment.Left,
-            Background = today ? NativeTheme.Accent : Brushes.Transparent,
-            Child = dateLabel });
-        content.Children.Add(heading);
-        var list = new StackPanel { ClipToBounds = true }; Grid.SetRow(list, 1); content.Children.Add(list);
-        Content = content;
-        ToolTip = $"{date:D}\n{events.Count} events";
-        System.Windows.Automation.AutomationProperties.SetName(this, $"{date:D}, {events.Count} events");
-        var previousSlots = -1;
-        SizeChanged += (_, e) =>
+        Date = date;
+        this.inMonth = inMonth;
+        this.today = today;
+        this.events = events;
+        dateLabel.Text = date.Day.ToString();
+        dateLabel.Foreground = today ? NativeTheme.OnAccent : inMonth ? NativeTheme.Ink : NativeTheme.Muted;
+        dateBadge.Background = today ? NativeTheme.Accent : Brushes.Transparent;
+        SelectDay(selected);
+        var summary = events.Count == 1 ? "1 event" : $"{events.Count} events";
+        ToolTip = $"{date:D}\n{summary}";
+        System.Windows.Automation.AutomationProperties.SetName(this, $"{date:D}, {summary}");
+        UpdatePreviews();
+    }
+
+    private void UpdatePreviews()
+    {
+        var visible = Math.Min(events.Count, slots);
+        count.Text = $"+{events.Count - visible}";
+        count.Visibility = events.Count > visible ? Visibility.Visible : Visibility.Collapsed;
+        while (list.Children.Count < visible)
+            list.Children.Add(new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 4, 1),
+                Margin = new Thickness(0, 3, 0, 0),
+                Child = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis } });
+        for (var i = 0; i < list.Children.Count; i++)
         {
-            var slots = Math.Clamp((int)((e.NewSize.Height - 44) / 18), 0, 3);
-            if (slots == previousSlots) return; previousSlots = slots; list.Children.Clear();
-            var visible = Math.Min(events.Count, slots);
-            count.Text = $"+{events.Count - visible}";
-            count.ToolTip = "Select this day to see the full schedule.";
-            count.Visibility = events.Count > visible ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var item in events.Take(visible))
-                list.Children.Add(new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 4, 1), Margin = new Thickness(0, 3, 0, 0),
-                    Background = item.AllDay ? NativeTheme.TealSoft : NativeTheme.Soft,
-                    Child = new TextBlock { Text = item.Title, FontSize = 11, Foreground = CalendarPalette.Color(item.CalendarId),
-                        TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = item.Title } });
-        };
-        Click += (_, _) => select();
+            var row = (Border)list.Children[i];
+            var title = (TextBlock)row.Child;
+            row.Visibility = i < visible ? Visibility.Visible : Visibility.Collapsed;
+            if (i >= visible)
+            {
+                title.Text = "";
+                title.ToolTip = null;
+                continue;
+            }
+            var item = events[i];
+            row.Background = item.AllDay ? NativeTheme.TealSoft : NativeTheme.Soft;
+            title.Text = item.Title;
+            title.ToolTip = item.Title;
+            title.Foreground = CalendarPalette.Color(item.CalendarId);
+        }
     }
 }

@@ -85,7 +85,7 @@ public sealed partial class CalendarWindow
         help.Items.Add(MenuAction("Time _zones", () => MessageBox.Show(this,
             "The display time zone changes how timed events appear. Each anchored event keeps its own source zone and UTC instants.\n\nFloating events keep their clock times in every zone. Choose a time zone in an event to anchor it. All-day events keep their dates.", "Time zones", MessageBoxButton.OK, MessageBoxImage.Information)));
         help.Items.Add(MenuAction("_About Daymark", () => MessageBox.Show(this,
-            $"Daymark {BuildInfo.Version}\nNative Windows preview\n\n{(testCalendar ? "Test calendar" : "Personal calendar")}\nData: {store.Path}\n\nReminders run for local events. Google/Microsoft read-only sync requires your OAuth app setup.",
+            $"Daymark {BuildInfo.Version}\nNative Windows preview\nRepeat dates and timeline layout calculated by {(CalendarEngine.UsingRust ? "Rust" : "C#")}\n\n{(testCalendar ? "Test calendar" : "Personal calendar")}\nData: {store.Path}\n\nReminders run for local events. Google/Microsoft read-only sync requires your OAuth app setup.",
             "About Daymark", MessageBoxButton.OK, MessageBoxImage.Information))); menu.Items.Add(help); preferences.Children.Add(menu);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Undo, (_, _) => NavigateHistory(false),
             (_, e) => { e.CanExecute = history.CanUndo; e.Handled = true; }));
