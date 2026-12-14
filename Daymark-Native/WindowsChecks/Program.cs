@@ -61,7 +61,8 @@ internal static class Program
             Check(ReferenceEquals(cell, grid.Children[7]), "100 unchanged activations preserve the existing month visual tree");
             typeof(CalendarWindow).GetField("renderedToday", flags)!.SetValue(window, new DateOnly(2000, 1, 1));
             activate.Invoke(window, [EventArgs.Empty]);
-            Check(!ReferenceEquals(cell, grid.Children[7]), "activation still refreshes after the calendar day changes");
+            Check((DateOnly?)typeof(CalendarWindow).GetField("renderedToday", flags)!.GetValue(window) == CalendarTime.Today(TimeZoneInfo.Local)
+                && ReferenceEquals(cell, grid.Children[7]), "activation updates today's date without replacing the month cells");
             var selection = typeof(CalendarWindow).GetMethod("SelectDay", flags)!;
             var currentMonth = (DateOnly)typeof(CalendarWindow).GetField("month", flags)!.GetValue(window)!;
             var stableCell = grid.Children[7];
@@ -70,7 +71,16 @@ internal static class Program
             Check(ReferenceEquals(stableCell, grid.Children[7]) && (DateOnly)typeof(CalendarWindow).GetField("selected", flags)!.GetValue(window)! == nextDay,
                 "selecting a day within the month reuses the existing visual tree");
             selection.Invoke(window, [currentMonth.AddMonths(1)]);
-            Check(!ReferenceEquals(stableCell, grid.Children[7]), "selecting a date in another month rebuilds the visible range");
+            var newFirst = WeekLayout.StartOfWeek(currentMonth.AddMonths(1));
+            var updated = grid.Children.OfType<MonthDayButton>().ToArray();
+            Check(ReferenceEquals(stableCell, updated[0]) && updated.Length == 42 &&
+                updated.Select(c => c.Date).SequenceEqual(Enumerable.Range(0, 42).Select(newFirst.AddDays))
+                && System.Windows.Automation.AutomationProperties.GetName(updated[0]).StartsWith(newFirst.ToString("D")),
+                "month navigation reuses cells and updates their visible and accessible dates");
+            updated[12].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check((DateOnly)typeof(CalendarWindow).GetField("selected", flags)!.GetValue(window)! == newFirst.AddDays(12),
+                "a reused month cell selects its current date");
+            CheckMonthPreviews();
             foreach (var animations in new[] { false, true }) foreach (var highContrast in new[] { false, true }) foreach (var reduced in new[] { false, true })
                 if (NativeMotion.Allowed(animations, highContrast, reduced) != (animations && !highContrast && !reduced)) throw new Exception("Motion policy failed");
             Check(true, "Windows animation, high contrast and app reduced-motion preferences gate transitions");
@@ -269,6 +279,25 @@ internal static class Program
         if (root is T element) yield return element;
         for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
             foreach (var child in FindVisualElements<T>(System.Windows.Media.VisualTreeHelper.GetChild(root, index))) yield return child;
+    }
+    private static void CheckMonthPreviews()
+    {
+        var date = new DateOnly(2026, 11, 4);
+        var start = date.ToDateTime(new TimeOnly(9, 0));
+        var item = new CalendarEvent(Guid.NewGuid(), "Original title", start, start.AddHours(1));
+        var cell = new MonthDayButton(_ => { });
+        using var host = new WindowLifetime(new Window { Content = cell, Width = 210, Height = 200, ShowInTaskbar = false });
+        cell.Update(date, true, false, true, [item]);
+        host.Window.Show();
+        host.Window.UpdateLayout();
+        var preview = FindElements<TextBlock>(cell).Single(t => t.Text == item.Title);
+        cell.Update(date.AddMonths(1), true, false, false, [item with { Title = "Changed title" }]);
+        Check(preview.Text == "Changed title" && (string?)preview.ToolTip == "Changed title",
+            "month previews refresh their event text and tooltip when reused");
+        cell.Update(date.AddMonths(2), true, true, false, []);
+        Check(preview.Text == "" && preview.ToolTip is null && !preview.IsVisible &&
+            System.Windows.Automation.AutomationProperties.GetName(cell).Contains("0 events"),
+            "cleared previews do not expose titles from the previous month");
     }
     private static void CheckAccountCoverage(string folder, BindingFlags flags)
     {

@@ -195,18 +195,32 @@ public sealed partial class CalendarWindow : Window
     }
     private void RefreshMonth()
     {
-        days.Children.Clear(); monthTitle.Text = month.ToString("MMMM yyyy");
-        var labels = new[] { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
-        for (var i = 0; i < 7; i++) { var label = new TextBlock { Text = labels[i], FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(4, 0, 4, 12), Foreground = NativeTheme.Muted }; Grid.SetColumn(label, i); days.Children.Add(label); }
-        var start = month.AddDays(-(((int)month.DayOfWeek + 6) % 7));
+        monthTitle.Text = month.ToString("MMMM yyyy");
+        if (days.Children.Count == 0)
+        {
+            var labels = new[] { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
+            for (var i = 0; i < labels.Length; i++)
+            {
+                var label = new TextBlock { Text = labels[i], FontSize = 10, FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(4, 0, 4, 12) };
+                Grid.SetColumn(label, i);
+                days.Children.Add(label);
+            }
+            for (var i = 0; i < 42; i++)
+            {
+                var cell = new MonthDayButton(SelectDay);
+                Grid.SetRow(cell, i / 7 + 1);
+                Grid.SetColumn(cell, i % 7);
+                days.Children.Add(cell);
+            }
+        }
+        var start = WeekLayout.StartOfWeek(month);
         var visibleDays = displayed.Days(start, 42);
-        for (var i = 0; i < 42; i++)
+        for (var i = 0; i < visibleDays.Count; i++)
         {
             var date = start.AddDays(i);
-            var items = visibleDays[i];
-            var button = new MonthDayButton(date, date.Month == month.Month, date == selected, date == renderedToday, items,
-                () => SelectDay(date));
-            Grid.SetRow(button, i / 7 + 1); Grid.SetColumn(button, i % 7); days.Children.Add(button);
+            var cell = (MonthDayButton)days.Children[i + 7];
+            cell.Update(date, date.Month == month.Month, date == selected, date == renderedToday, visibleDays[i]);
         }
     }
     private void RefreshAgenda()

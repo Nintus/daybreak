@@ -44,7 +44,8 @@ impl Request {
                 || (self.frequency == WEEKLY && self.weekdays & weekday_bit(self.seed) != 0))
             && (DAY_OF_MONTH..=LAST_WEEKDAY).contains(&self.pattern)
             && (self.pattern == DAY_OF_MONTH || self.frequency == MONTHLY)
-            && (self.pattern != LAST_WEEKDAY || self.seed + 7 >= month_start(month_of(self.seed) + 1))
+            && (self.pattern != LAST_WEEKDAY
+                || self.seed + 7 >= month_start(month_of(self.seed) + 1))
             && (0..=10_000).contains(&self.count)
     }
 
