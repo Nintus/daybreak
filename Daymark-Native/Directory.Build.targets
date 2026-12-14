@@ -7,7 +7,7 @@
     <DaymarkEngineName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libdaymark_engine.dylib</DaymarkEngineName>
   </PropertyGroup>
   <ItemGroup Condition="'$(DaymarkEngineDir)' != ''">
-    <RuntimeHostConfigurationOption Include="Daymark.RustRecurrence" Value="true" />
+    <RuntimeHostConfigurationOption Include="Daymark.RustEngine" Value="true" />
     <None Include="$(DaymarkEngineDir)/target/release/$(DaymarkEngineName)" Link="$(DaymarkEngineName)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

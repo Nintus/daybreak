@@ -1,7 +1,8 @@
-//! Date-only recurrence expansion. Callers apply clock times, skipped local
-//! times, moved occurrences and cancellations using their own time-zone rules.
+//! Calendar computations shared by native clients. Callers apply time-zone
+//! rules, moved occurrences and cancellations before laying out a day.
 
 mod date;
+pub mod layout;
 
 use date::{MAX_DAY, month_of, month_start};
 

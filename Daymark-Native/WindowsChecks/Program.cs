@@ -17,7 +17,7 @@ internal static class Program
             WindowBenchmark.Run(args[0] == "--benchmark-reduced-motion");
             return;
         }
-        if (args is ["--require-rust"] && !NativeRecurrence.Available)
+        if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
             throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
         if (args.Length != 0 && args is not ["--require-rust"]) throw new ArgumentException("Expected --benchmark, --benchmark-reduced-motion, --require-rust or no arguments.");
         var folder = Path.Combine(Path.GetTempPath(), "daymark-wpf-checks-" + Guid.NewGuid()); Directory.CreateDirectory(folder);

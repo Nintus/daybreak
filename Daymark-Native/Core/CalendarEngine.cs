@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Daymark.Core;
 
-internal static class NativeRecurrence
+public static class CalendarEngine
 {
     // Keep this layout in sync with Engine/src/lib.rs. All dates are DateOnly day numbers.
     [StructLayout(LayoutKind.Sequential)]
@@ -15,23 +15,36 @@ internal static class NativeRecurrence
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int Expand(Request request, [In, Out] int[] dates, int capacity);
 
-    private static readonly Expand? expand = Load();
-    internal static bool Available => expand is not null;
-
-    private static Expand? Load()
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Slot
     {
-        if (!AppContext.TryGetSwitch("Daymark.RustRecurrence", out var enabled) || !enabled ||
-            Environment.GetEnvironmentVariable("DAYMARK_RECURRENCE_ENGINE") == "managed") return null;
+        public double Start, End;
+        public int Column, Columns;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Layout([In, Out] Slot[] slots, int length);
+
+    private sealed record Functions(Expand Expand, Layout Layout);
+    private static readonly Functions? native = Load();
+    public static bool UsingRust => native is not null;
+
+    private static Functions? Load()
+    {
+        if (!AppContext.TryGetSwitch("Daymark.RustEngine", out var enabled) || !enabled ||
+            Environment.GetEnvironmentVariable("DAYMARK_ENGINE") == "managed") return null;
 
         var file = OperatingSystem.IsWindows() ? "daymark_engine.dll" :
             OperatingSystem.IsMacOS() ? "libdaymark_engine.dylib" : "libdaymark_engine.so";
         var path = Path.Combine(AppContext.BaseDirectory, file);
-        if (!NativeLibrary.TryLoad(path, typeof(NativeRecurrence).Assembly,
+        if (!NativeLibrary.TryLoad(path, typeof(CalendarEngine).Assembly,
             DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32, out var library)) return null;
-        if (NativeLibrary.TryGetExport(library, "daymark_candidates_v1", out var function))
+        if (NativeLibrary.TryGetExport(library, "daymark_candidates_v1", out var expand) &&
+            NativeLibrary.TryGetExport(library, "daymark_layout_v1", out var layout))
         {
-            // The static delegate and its library live for the process lifetime.
-            return Marshal.GetDelegateForFunctionPointer<Expand>(function);
+            // The static delegates and their library live for the process lifetime.
+            return new(Marshal.GetDelegateForFunctionPointer<Expand>(expand),
+                Marshal.GetDelegateForFunctionPointer<Layout>(layout));
         }
         NativeLibrary.Free(library);
         return null;
@@ -55,7 +68,7 @@ internal static class NativeRecurrence
         {
             while (request.First <= request.Last)
             {
-                var size = expand!(request, page, capacity);
+                var size = native!.Expand(request, page, capacity);
                 if (size is < 0 or > capacity) throw new InvalidDataException("Invalid calendar engine response.");
                 for (var i = 0; i < size; i++)
                 {
@@ -69,5 +82,26 @@ internal static class NativeRecurrence
             }
         }
         finally { ArrayPool<int>.Shared.Return(page); }
+    }
+
+    internal static void AssignColumns(List<WeekSlot> slots)
+    {
+        var buffer = ArrayPool<Slot>.Shared.Rent(slots.Count);
+        try
+        {
+            for (var i = 0; i < slots.Count; i++)
+                buffer[i] = new Slot { Start = slots[i].StartMinute, End = slots[i].EndMinute };
+            if (native!.Layout(buffer, slots.Count) != slots.Count)
+                throw new InvalidDataException("Invalid calendar layout response.");
+            for (var i = 0; i < slots.Count; i++)
+            {
+                var entry = buffer[i];
+                if (entry.Column < 0 || entry.Column >= entry.Columns || entry.Columns > slots.Count)
+                    throw new InvalidDataException("The calendar engine returned an invalid column.");
+                if (entry.Columns != 1)
+                    slots[i] = slots[i] with { Column = entry.Column, ColumnCount = entry.Columns };
+            }
+        }
+        finally { ArrayPool<Slot>.Shared.Return(buffer); }
     }
 }

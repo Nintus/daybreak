@@ -1,12 +1,12 @@
 using Daymark.Core;
 
-if (args is ["--require-rust"] && !NativeRecurrence.Available)
+if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
     throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
-if (args is ["--require-managed"] && NativeRecurrence.Available)
+if (args is ["--require-managed"] && CalendarEngine.UsingRust)
     throw new InvalidOperationException("Expected the managed recurrence engine.");
 if (args.Length != 0 && args is not ["--require-rust"] and not ["--require-managed"])
     throw new ArgumentException("Use --require-rust, --require-managed or no arguments.");
-Console.WriteLine(NativeRecurrence.Available ? "Recurrence engine: Rust" : "Recurrence engine: managed");
+Console.WriteLine(CalendarEngine.UsingRust ? "Calendar engine: Rust" : "Calendar engine: managed");
 var count = 0;
 void Test(string name, Action action) { action(); count++; Console.WriteLine($"PASS {name}"); }
 void Check(bool value) { if (!value) throw new Exception("Assertion failed"); }
@@ -320,7 +320,7 @@ try
     });
     Test("corrupt file is not overwritten on load", () => { File.WriteAllText(store.Path, "bad json"); try { store.Load(); throw new Exception("Expected failure"); } catch (System.Text.Json.JsonException) { } Check(File.ReadAllText(store.Path) == "bad json"); });
     RecurrenceTests.Run(Test, Check, Reject, folder);
-    if (NativeRecurrence.Available) EngineParityTests.Run(Test);
+    if (CalendarEngine.UsingRust) EngineParityTests.Run(Test);
     SyncPlanningTests.Run(Test, Check, Reject);
     ProviderTests.Run(Test, Check, Reject, folder);
     MigrationTests.Run(Test, Check, Reject, folder);

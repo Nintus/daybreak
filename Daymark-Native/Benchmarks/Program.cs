@@ -5,9 +5,9 @@ using System.Text.Json;
 using Daymark.Core;
 
 const int samplesPerScenario = 21;
-if (args is ["--require-rust"] && !NativeRecurrence.Available)
+if (args is ["--require-rust"] && !CalendarEngine.UsingRust)
     throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
-if (args is ["--require-managed"] && NativeRecurrence.Available)
+if (args is ["--require-managed"] && CalendarEngine.UsingRust)
     throw new InvalidOperationException("The managed engine was requested but Rust was loaded.");
 if (args.Length > 0 && args is not ["--require-rust"] and not ["--require-managed"])
     throw new ArgumentException("Expected --require-rust, --require-managed or no arguments.");
@@ -53,7 +53,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     runtime = RuntimeInformation.FrameworkDescription,
     os = RuntimeInformation.OSDescription,
     tieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "default",
-    engine = NativeRecurrence.Available ? "rust" : "managed",
+    engine = CalendarEngine.UsingRust ? "rust" : "managed",
     architecture = RuntimeInformation.ProcessArchitecture.ToString(),
     samples = samplesPerScenario,
     results

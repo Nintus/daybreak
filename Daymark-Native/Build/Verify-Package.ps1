@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $PackagePath).Path
 $runtime = Get-Content -LiteralPath (Join-Path $packageRoot 'Daymark.runtimeconfig.json') -Raw | ConvertFrom-Json
-$rustEnabled = $runtime.runtimeOptions.configProperties.'Daymark.RustRecurrence' -eq $true
+$rustEnabled = $runtime.runtimeOptions.configProperties.'Daymark.RustEngine' -eq $true
 if ($rustEnabled -ne (Test-Path -LiteralPath (Join-Path $packageRoot 'daymark_engine.dll') -PathType Leaf)) {
     throw 'The packaged calendar engine does not match the runtime configuration.'
 }
@@ -34,7 +34,7 @@ foreach ($required in @('Assets/Manrope-OFL.txt', 'docs/BRAND.md', 'LICENSE.txt'
     }
 }
 @{ commit = $Commit; run = $RunId; product = 'Daymark'; version = $reference.ProductVersion;
-    signatureStatus = 'unsigned'; configuration = 'Release'; rustRecurrence = $rustEnabled } |
+    signatureStatus = 'unsigned'; configuration = 'Release'; rustEngine = $rustEnabled } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageRoot 'build.json') -Encoding utf8
 $sumsPath = Join-Path $packageRoot 'SHA256SUMS'
 $lines = Get-ChildItem -LiteralPath $packageRoot -Recurse -File |

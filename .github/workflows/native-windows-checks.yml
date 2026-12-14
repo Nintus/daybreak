@@ -23,6 +23,12 @@ jobs:
           cargo test --locked --offline --release
           cargo clippy --locked --offline --all-targets -- -D warnings
           cargo fmt --check
+      - name: Check the portable C interface against the shared library
+        working-directory: Daymark-Native/Engine
+        run: |
+          cargo build --release --locked --offline
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/abi.c -Ltarget/release -ldaymark_engine -o target/abi-check
+          LD_LIBRARY_PATH=target/release target/abi-check
       - name: Exercise the native interface from .NET on Linux
         run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
   windows:
@@ -53,7 +59,7 @@ jobs:
           foreach ($sample in 1..5) {
             $row = dotnet Daymark-Native/WindowsChecks/bin/Release/net10.0-windows/Daymark.WindowsChecks.dll --benchmark
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (($row | ConvertFrom-Json).engine -ne 'rust') { throw 'Windows benchmark fell back to managed recurrence.' }
+            if (($row | ConvertFrom-Json).engine -ne 'rust') { throw 'Windows benchmark fell back to the managed engine.' }
             $row | Tee-Object -FilePath artifacts/performance/windows.jsonl -Append
           }
       - name: Compare managed and Rust calendar workloads
@@ -66,7 +72,7 @@ jobs:
           $bench = 'Daymark-Native/Benchmarks/bin/Release/net10.0/Daymark.Benchmarks.dll'
           dotnet $bench --require-rust > artifacts/performance/rust.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:DAYMARK_RECURRENCE_ENGINE = 'managed'
+          $env:DAYMARK_ENGINE = 'managed'
           dotnet $bench --require-managed > artifacts/performance/managed.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rust = Get-Content artifacts/performance/rust.json -Raw | ConvertFrom-Json

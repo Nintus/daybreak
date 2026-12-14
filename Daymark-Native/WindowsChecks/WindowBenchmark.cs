@@ -75,7 +75,7 @@ internal static class WindowBenchmark
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 events = document.Events.Count, anchor, animations = NativeMotion.Enabled,
-                engine = NativeRecurrence.Available ? "rust" : "managed",
+                engine = CalendarEngine.UsingRust ? "rust" : "managed",
                 themeMs = Math.Round(theme, 2),
                 loadMs = Math.Round(load - theme, 2),
                 constructMs = Math.Round(constructed - load, 2),

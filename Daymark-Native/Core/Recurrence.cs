@@ -31,8 +31,6 @@ public sealed record RecurrenceRule(RecurrenceFrequency Frequency, int Interval 
 
 public static class Recurrence
 {
-    public static bool UsingRust => NativeRecurrence.Available;
-
     public static bool IsScheduled(CalendarEvent master, DateTime original)
     {
         if (master.Recurrence is null || original.Kind != DateTimeKind.Unspecified) return false;
@@ -91,11 +89,11 @@ public static class Recurrence
             // A missing local hour never consumes COUNT. If even a series with
             // no skipped dates cannot run out in this window, we can jump ahead.
             // Near its end a zoned series must still count valid times from the seed.
-            var countInEngine = UsingRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
+            var countInEngine = CalendarEngine.UsingRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
             var start = item.Recurrence.Count is not { } limit || countInEngine ||
                 CandidateUpperBound(seed, item.Recurrence, latest) <= limit ? earliest : seed;
-            var candidates = UsingRust
-                ? NativeRecurrence.Candidates(seed, item.Recurrence, start, latest, countInEngine)
+            var candidates = CalendarEngine.UsingRust
+                ? CalendarEngine.Candidates(seed, item.Recurrence, start, latest, countInEngine)
                 : ManagedCandidates(seed, item.Recurrence, start, latest);
             foreach (var date in candidates)
             {

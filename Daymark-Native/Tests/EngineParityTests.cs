@@ -4,6 +4,27 @@ internal static class EngineParityTests
 {
     public static void Run(Action<string, Action> test)
     {
+        test("Rust and managed layout agree on 2,000 days including short, folded and simultaneous events", () =>
+        {
+            var random = new Random(19285);
+            var day = new DateTime(2026, 11, 1);
+            var item = new CalendarEvent(Guid.NewGuid(), "Meeting", day, day.AddHours(1));
+            for (var i = 0; i < 2000; i++)
+            {
+                var slots = new List<WeekSlot>();
+                var size = random.Next(2, 180);
+                for (var j = 0; j < size; j++)
+                {
+                    var start = i % 13 == 0 ? 60 : random.Next(1440) + random.NextDouble();
+                    var end = Math.Clamp(start + random.Next(-55, 145) + random.NextDouble(), .001, 1440);
+                    slots.Add(new(item, start, end, 0, 1));
+                }
+                slots.Sort((a, b) => a.StartMinute.CompareTo(b.StartMinute));
+                var expected = WeekLayout.ManagedColumns(slots);
+                CalendarEngine.AssignColumns(slots);
+                if (!expected.SequenceEqual(slots)) throw new InvalidOperationException($"Layout mismatch on day {i}.");
+            }
+        });
         test("Rust matches managed repeat dates for 12,000 deterministic windows", () =>
         {
             var random = new Random(11629);
@@ -54,7 +75,7 @@ internal static class EngineParityTests
             throw new InvalidOperationException($"Unsafe COUNT shortcut for {seed:O}, {rule}, {last:O}.");
         var managed = Recurrence.ManagedCandidates(seed, rule, rule.Count.HasValue ? seed : first, last)
             .Take(rule.Count ?? int.MaxValue).Where(day => day >= first);
-        var native = NativeRecurrence.Candidates(seed, rule, first, last, countInEngine: true);
+        var native = CalendarEngine.Candidates(seed, rule, first, last, countInEngine: true);
         if (!managed.SequenceEqual(native))
             throw new InvalidOperationException($"Rust mismatch for {seed:O}, {rule}, {first:O} through {last:O}.");
     }
