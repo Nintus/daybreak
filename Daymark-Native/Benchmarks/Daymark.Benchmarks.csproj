@@ -5,7 +5,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(DaymarkBaselineCore)' == ''">
     <ProjectReference Include="../Core/Daymark.Core.csproj" />
   </ItemGroup>
+  <!-- Run this exact fixture against an earlier managed release in a separate output folder. -->
+  <PropertyGroup Condition="'$(DaymarkBaselineCore)' != ''">
+    <DefineConstants>$(DefineConstants);DAYMARK_BASELINE</DefineConstants>
+    <OutputPath>bin/Baseline/$(Configuration)/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DaymarkBaselineCore)' != ''">
+    <Reference Include="Daymark.Core" HintPath="$(DaymarkBaselineCore)" Private="true" />
+  </ItemGroup>
+  <Target Name="ValidateBaselineCore" BeforeTargets="PrepareForBuild" Condition="'$(DaymarkBaselineCore)' != ''">
+    <Error Condition="'$(DaymarkRust)' == 'true' or !Exists('$(DaymarkBaselineCore)')"
+           Text="Use the path to an earlier managed Daymark.Core.dll without DaymarkRust." />
+  </Target>
 </Project>

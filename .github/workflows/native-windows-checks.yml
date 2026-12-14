@@ -62,26 +62,19 @@ jobs:
             if (($row | ConvertFrom-Json).engine -ne 'rust') { throw 'Windows benchmark fell back to the managed engine.' }
             $row | Tee-Object -FilePath artifacts/performance/windows.jsonl -Append
           }
-      - name: Compare managed and Rust calendar workloads
+      - name: Check out the 0.14 calendar core for the 0.15 migration
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 20e1900b7e11cb5512bccb7b01ddd3e7a00dee3d
+          path: previous
+          sparse-checkout: Daymark-Native/Core
+          persist-credentials: false
+      - name: Compare the previous release, managed fallback and Rust engine
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force artifacts/performance | Out-Null
-          dotnet build Daymark-Native/Benchmarks/Daymark.Benchmarks.csproj -c Release -p:DaymarkRust=true
+          dotnet build previous/Daymark-Native/Core/Daymark.Core.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:DOTNET_TieredCompilation = '0'
-          $bench = 'Daymark-Native/Benchmarks/bin/Release/net10.0/Daymark.Benchmarks.dll'
-          dotnet $bench --require-rust > artifacts/performance/rust.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:DAYMARK_ENGINE = 'managed'
-          dotnet $bench --require-managed > artifacts/performance/managed.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $rust = Get-Content artifacts/performance/rust.json -Raw | ConvertFrom-Json
-          $managed = Get-Content artifacts/performance/managed.json -Raw | ConvertFrom-Json
-          $rust.results | Format-Table scenario, events, rows, medianMs, p95Ms, managedBytes
-          $managed.results | Format-Table scenario, events, rows, medianMs, p95Ms, managedBytes
-          if ($managed.engine -ne 'managed' -or (Compare-Object $rust.results $managed.results -Property scenario, events, rows, digest)) {
-            throw 'Calendar benchmark results differ between engines.'
-          }
+          ./Daymark-Native/Build/Compare-Engines.ps1 -BaselineCore previous/Daymark-Native/Core/bin/Release/net10.0/Daymark.Core.dll -Rounds 5
       - name: Publish identifiable Windows build
         run: dotnet publish Daymark-Native/Windows/Daymark.Windows.csproj -c Release -r win-x64 --self-contained true -p:DaymarkRust=true -p:SourceRevisionId=${{ github.sha }} -o artifacts/windows
       - name: Include application and runtime licenses

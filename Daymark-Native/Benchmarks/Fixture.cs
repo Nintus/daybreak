@@ -62,4 +62,26 @@ internal static class Fixture
             return new CalendarEvent(new Guid(i, 0, 0, new byte[8]), "Busy", start, end);
         }).ToList();
     }
+
+    internal static CalendarDocument WithExceptions()
+    {
+        // An early-morning rule spans a spring gap. Alternating series have
+        // either an exception moved from outside the view or a cancellation.
+        var newYork = CalendarTime.FindZone("America/New_York");
+        var events = new List<CalendarEvent>();
+        for (var i = 1; i <= 64; i++)
+        {
+            var start = new DateTime(2026, 1, 1, 2, 30, 0);
+            var master = CalendarTime.Anchor(new CalendarEvent(new Guid(i, 0, 0, new byte[8]), "Review",
+                start, start.AddMinutes(15), Recurrence: new(RecurrenceFrequency.Daily, Count: 320)), newYork);
+            var cancel = i % 2 == 0;
+            var original = cancel ? start.AddDays(308) : start.AddDays(12);
+            var moved = cancel ? original : start.AddDays(311).AddHours(8);
+            var exception = new CalendarEvent(new Guid(i, 1, 0, new byte[8]), cancel ? "Review" : "Rescheduled",
+                moved, moved.AddMinutes(15), SeriesId: master.Id, OriginalStart: original, IsCancelled: cancel);
+            events.Add(master);
+            events.Add(CalendarTime.Anchor(exception, newYork));
+        }
+        return new(3, events);
+    }
 }
