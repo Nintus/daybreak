@@ -72,6 +72,36 @@ internal static class WindowBenchmark
             times.Sort();
             updates.Sort();
             using var process = Process.GetCurrentProcess();
+            var monthPrivate = process.PrivateMemorySize64;
+            var monthWorkingSet = process.WorkingSet64;
+            var otherViews = new List<object>();
+            foreach (var mode in new[] { CalendarViewMode.Week, CalendarViewMode.Day, CalendarViewMode.Agenda })
+            {
+                var button = Descendants(window).OfType<RadioButton>().Single(b => AutomationProperties.GetName(b) == $"{mode} view");
+                var changing = Stopwatch.GetTimestamp();
+                button.IsChecked = true;
+                DrainDispatcher();
+                var switchMs = Stopwatch.GetElapsedTime(changing).TotalMilliseconds;
+                var page = GetView(window, mode);
+                var measures = new List<double>();
+                for (var i = 0; i < 12; i++)
+                {
+                    var action = i % 2 == 0 ? next : previous;
+                    var before = (page as WeekView)?.First;
+                    var start = Stopwatch.GetTimestamp();
+                    action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    DrainDispatcher();
+                    var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    var updated = GetView(window, mode);
+                    if (updated is WeekView timeline ? timeline.First == before : ReferenceEquals(page, updated))
+                        throw new InvalidOperationException($"The {mode} page did not change.");
+                    page = updated;
+                    if (i >= 3) measures.Add(elapsed);
+                }
+                measures.Sort();
+                otherViews.Add(new { mode = mode.ToString(), switchMs = Math.Round(switchMs, 2),
+                    medianLayoutMs = Math.Round(measures[measures.Count / 2], 2), maxLayoutMs = Math.Round(measures[^1], 2) });
+            }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 events = document.Events.Count, anchor, animations = NativeMotion.Enabled,
@@ -86,8 +116,9 @@ internal static class WindowBenchmark
                 medianMonthLayoutMs = Math.Round(times[times.Count / 2], 2),
                 p95MonthLayoutMs = Math.Round(times[(int)Math.Ceiling(times.Count * .95) - 1], 2),
                 pauses,
-                privateMiB = Math.Round(process.PrivateMemorySize64 / 1048576.0, 2),
-                workingSetMiB = Math.Round(process.WorkingSet64 / 1048576.0, 2)
+                privateMiB = Math.Round(monthPrivate / 1048576.0, 2),
+                workingSetMiB = Math.Round(monthWorkingSet / 1048576.0, 2),
+                otherViews
             }));
             window.Close();
             app.Shutdown();
@@ -100,6 +131,10 @@ internal static class WindowBenchmark
             folder.Delete(true);
         }
     }
+
+    private static FrameworkElement GetView(Window window, CalendarViewMode mode) =>
+        Descendants(window).OfType<FrameworkElement>().Single(element =>
+            mode == CalendarViewMode.Agenda ? element is AgendaView : element is WeekView);
 
     private static void DrainDispatcher() =>
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle, CancellationToken.None, TimeSpan.FromSeconds(30));

@@ -41,18 +41,25 @@ jobs:
           dotnet-version: '10.0.403'
       - name: Test the managed calendar core
         run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -- --require-managed
-      - name: Verify recurrence parity with the Windows Rust library
+      - name: Verify recurrence and layout parity with the Windows Rust library
         run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
-      - name: Verify a Rust-enabled install works with the engine missing
+      - name: Verify managed fallback with disabled, missing and unreadable Rust libraries
         shell: pwsh
         run: |
           $tests = 'Daymark-Native/Tests/bin/Release/net10.0'
+          $env:DAYMARK_ENGINE = 'managed'
+          dotnet (Join-Path $tests 'Daymark.Tests.dll') --require-managed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:DAYMARK_ENGINE
           $copy = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'daymark-no-native-engine')
           Get-ChildItem -LiteralPath $tests | Where-Object Name -ne 'daymark_engine.dll' | Copy-Item -Destination $copy.FullName -Recurse
           dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType File -Path (Join-Path $copy.FullName 'daymark_engine.dll') | Out-Null
+          dotnet (Join-Path $copy.FullName 'Daymark.Tests.dll') --require-managed
       - name: Test native efficiency and protected account storage
         run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
-      - name: Measure Windows first content and month navigation
+      - name: Measure Windows first content and navigation in all four views
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts/performance | Out-Null
@@ -62,7 +69,12 @@ jobs:
             if (($row | ConvertFrom-Json).engine -ne 'rust') { throw 'Windows benchmark fell back to the managed engine.' }
             $row | Tee-Object -FilePath artifacts/performance/windows.jsonl -Append
           }
+      - name: Compare managed and Rust results across all benchmark workloads
+        if: github.event_name != 'workflow_dispatch'
+        shell: pwsh
+        run: ./Daymark-Native/Build/Compare-Engines.ps1 -Rounds 1
       - name: Check out the 0.14 calendar core for the 0.15 migration
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: 20e1900b7e11cb5512bccb7b01ddd3e7a00dee3d
@@ -70,6 +82,7 @@ jobs:
           sparse-checkout: Daymark-Native/Core
           persist-credentials: false
       - name: Compare the previous release, managed fallback and Rust engine
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           dotnet build previous/Daymark-Native/Core/Daymark.Core.csproj -c Release
@@ -94,7 +107,7 @@ jobs:
           }
       - name: Measure unattended test-calendar idle CPU
         shell: pwsh
-        run: ./Daymark-Native/Build/Measure-Idle.ps1 -Executable artifacts/windows/Daymark.exe -OutputPath artifacts/idle-cpu.json
+        run: ./Daymark-Native/Build/Measure-Idle.ps1 -Executable artifacts/windows/Daymark.exe -OutputPath artifacts/idle-cpu.json -Relaunches 2
       - name: Verify metadata, documentation and checksums
         shell: pwsh
         run: ./Daymark-Native/Build/Verify-Package.ps1 -PackagePath artifacts/windows -Commit '${{ github.sha }}' -RunId '${{ github.run_id }}'

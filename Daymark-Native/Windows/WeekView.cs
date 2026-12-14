@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 using Daymark.Core;
 
@@ -11,20 +10,58 @@ namespace Daymark.Windows;
 public sealed class WeekView : UserControl
 {
     public double VerticalOffset => timeline.VerticalOffset;
+    internal bool SingleDay => columns.Length == 1;
+    internal DateOnly First => columns[0].Date;
     private readonly ScrollViewer timeline;
+    private readonly DayColumn[] columns;
+    private readonly Action<CalendarEvent> edit;
+    private readonly Func<CalendarEvent, bool>? canMove;
     private const string MoveFormat = "Daymark.TimelineMove";
     private sealed record MoveDrag(CalendarEvent Event, double OffsetMinutes);
     private MoveDrag? dragging;
     private Border? activeMarker;
 
+    private sealed class HourCanvas : Canvas
+    {
+        private readonly Pen divider = new(NativeTheme.Line, 1);
+        protected override void OnRender(DrawingContext context)
+        {
+            base.OnRender(context);
+            for (var hour = 0; hour < 24; hour++)
+                context.DrawLine(divider, new(0, hour * 60), new(ActualWidth, hour * 60));
+        }
+    }
+
+    private sealed class DayColumn
+    {
+        public DateOnly Date;
+        public readonly Button Heading = new() { Content = new TextBlock { TextAlignment = TextAlignment.Center, FontSize = 12 },
+            Style = NativeTheme.Style("CalendarDay"), Padding = new Thickness(4, 8, 4, 8),
+            BorderBrush = NativeTheme.Line, BorderThickness = new Thickness(0, 0, 1, 1) };
+        public readonly StackPanel AllDay = new();
+        public readonly HourCanvas Canvas = new() { Height = 1440, ClipToBounds = true };
+        public readonly List<AppointmentButton> Timed = [];
+
+        public void Position()
+        {
+            foreach (var button in Timed)
+            {
+                var slot = button.Slot!;
+                button.Width = Math.Max(1, Canvas.ActualWidth / slot.ColumnCount - 5);
+                System.Windows.Controls.Canvas.SetLeft(button, 2 + slot.Column * Canvas.ActualWidth / slot.ColumnCount);
+            }
+        }
+    }
+
     public WeekView(CalendarDocument document, DateOnly selected, Action<DateOnly> selectDay,
         Action<CalendarEvent> editEvent, Action<DateOnly, TimeOnly> createEvent, double offset, bool singleDay = false, DateOnly? today = null,
         Action<CalendarEvent, DateOnly, TimeOnly>? moveEvent = null, Func<CalendarEvent, bool>? canMove = null)
     {
-        var first = singleDay ? selected : WeekLayout.StartOfWeek(selected);
+        edit = editEvent;
+        this.canMove = moveEvent is null ? null : canMove;
         var dayCount = singleDay ? 1 : 7;
+        columns = new DayColumn[dayCount];
         var minimumWidth = singleDay ? 240 : 640;
-        var events = document.Days(first, dayCount);
         var root = new DockPanel { MinWidth = minimumWidth, Width = minimumWidth };
         var outer = new ScrollViewer { Content = root, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -34,23 +71,6 @@ public sealed class WeekView : UserControl
         header.Margin = new Thickness(0, 0, SystemParameters.VerticalScrollBarWidth, 0);
         DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         Add(header, new TextBlock { Text = "All day", FontSize = 10, Foreground = NativeTheme.Muted, Margin = new Thickness(2, 47, 0, 0) }, 0);
-        for (var i = 0; i < dayCount; i++)
-        {
-            var date = first.AddDays(i);
-            var stack = new StackPanel();
-            var heading = new Button { Content = new TextBlock { Text = date.ToString("ddd\nMMM d"), TextAlignment = TextAlignment.Center, FontSize = 12 },
-                Style = NativeTheme.Style("CalendarDay"), Padding = new Thickness(4, 8, 4, 8),
-                BorderBrush = NativeTheme.Line, BorderThickness = new Thickness(0, 0, 1, 1),
-                Foreground = date == selected ? NativeTheme.AccentInk : NativeTheme.Muted,
-                Background = date == selected ? NativeTheme.Soft : NativeTheme.Surface,
-                FontWeight = date == (today ?? DateOnly.FromDateTime(DateTime.Today)) ? FontWeights.Bold : FontWeights.Normal };
-            System.Windows.Automation.AutomationProperties.SetName(heading, $"Select {date:D}");
-            heading.Click += (_, _) => selectDay(date); stack.Children.Add(heading);
-            var allDay = new StackPanel();
-            foreach (var item in events[i].Where(e => e.AllDay)) allDay.Children.Add(EventButton(item, editEvent));
-            stack.Children.Add(new ScrollViewer { Content = allDay, MaxHeight = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            Add(header, stack, i + 1);
-        }
         var grid = Columns(dayCount);
         timeline = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -64,62 +84,96 @@ public sealed class WeekView : UserControl
         Add(grid, hours, 0);
         for (var i = 0; i < dayCount; i++)
         {
-            var date = first.AddDays(i);
-            var canvas = new Canvas { Height = 1440, ClipToBounds = true,
-                Background = date == selected ? NativeTheme.Subtle : NativeTheme.Surface };
-            var slots = WeekLayout.TimedDay(events[i], date);
-            var lines = new List<Line>();
-            for (var hour = 0; hour < 24; hour++)
-            {
-                var line = new Line { Y1 = hour * 60, Y2 = hour * 60, Stroke = NativeTheme.Line, StrokeThickness = 1, IsHitTestVisible = false };
-                lines.Add(line);
-                canvas.Children.Add(line);
-            }
-            var buttons = slots.Select(slot =>
-            {
-                var button = EventButton(slot.Event, editEvent);
-                button.Height = Math.Min(1440 - slot.StartMinute, Math.Max(20, slot.EndMinute - slot.StartMinute - 2));
-                Canvas.SetTop(button, slot.StartMinute);
-                if (moveEvent is not null && canMove?.Invoke(slot.Event) == true) EnableDrag(button, slot, date);
-                canvas.Children.Add(button);
-                return (Slot: slot, Button: button);
-            }).ToList();
-            canvas.SizeChanged += (_, _) =>
-            {
-                foreach (var line in lines) line.X2 = canvas.ActualWidth;
-                foreach (var (slot, button) in buttons)
-                {
-                    button.Width = Math.Max(1, canvas.ActualWidth / slot.ColumnCount - 5);
-                    Canvas.SetLeft(button, 2 + slot.Column * canvas.ActualWidth / slot.ColumnCount);
-                }
-            };
-            if (moveEvent is not null) EnableDrop(canvas, date, moveEvent);
+            // Callbacks read the current date and event, even after paging.
+            var day = columns[i] = new DayColumn();
+            var stack = new StackPanel();
+            day.Heading.Click += (_, _) => selectDay(day.Date);
+            stack.Children.Add(day.Heading);
+            stack.Children.Add(new ScrollViewer { Content = day.AllDay, MaxHeight = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            Add(header, stack, i + 1);
+            var canvas = day.Canvas;
+            canvas.SizeChanged += (_, _) => day.Position();
+            if (moveEvent is not null) EnableDrop(day, moveEvent);
             canvas.MouseLeftButtonDown += (_, e) =>
             {
                 if (e.ClickCount != 2 || e.OriginalSource != canvas) return;
                 var minute = Math.Clamp((int)(e.GetPosition(canvas).Y / 30) * 30, 0, 1410);
-                createEvent(date, new TimeOnly(minute / 60, minute % 60)); e.Handled = true;
+                createEvent(day.Date, new TimeOnly(minute / 60, minute % 60)); e.Handled = true;
             };
             Add(grid, new Border { Child = canvas, BorderBrush = NativeTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0) }, i + 1);
         }
+        Update(document, selected, today ?? DateOnly.FromDateTime(DateTime.Today));
         Loaded += (_, _) => timeline.ScrollToVerticalOffset(offset);
     }
 
-    private void EnableDrag(Button button, WeekSlot slot, DateOnly date)
+    internal void Update(CalendarDocument document, DateOnly selected, DateOnly today)
     {
-        Point? pressed = null;
-        button.PreviewMouseLeftButtonDown += (_, args) => pressed = args.GetPosition(button);
-        button.PreviewMouseLeftButtonUp += (_, _) => pressed = null;
-        button.LostMouseCapture += (_, _) => pressed = null;
+        dragging = null;
+        if (activeMarker is not null) activeMarker.Visibility = Visibility.Collapsed;
+        var first = SingleDay ? selected : WeekLayout.StartOfWeek(selected);
+        var events = document.Days(first, columns.Length);
+        for (var i = 0; i < columns.Length; i++)
+        {
+            var day = columns[i];
+            var date = first.AddDays(i);
+            if (day.Date != date && day.AllDay.Parent is ScrollViewer viewer) viewer.ScrollToTop();
+            day.Date = date;
+            ((TextBlock)day.Heading.Content).Text = date.ToString("ddd\nMMM d");
+            day.Heading.Foreground = date == selected ? NativeTheme.AccentInk : NativeTheme.Muted;
+            day.Heading.Background = date == selected ? NativeTheme.Soft : NativeTheme.Surface;
+            day.Heading.FontWeight = date == today ? FontWeights.Bold : FontWeights.Normal;
+            System.Windows.Automation.AutomationProperties.SetName(day.Heading, $"Select {date:D}");
+            day.Canvas.Background = date == selected ? NativeTheme.Subtle : NativeTheme.Surface;
+
+            var allDayCount = 0;
+            foreach (var item in events[i].Where(e => e.AllDay))
+            {
+                if (day.AllDay.Children.Count <= allDayCount)
+                    day.AllDay.Children.Add(new AppointmentButton(edit, true));
+                ((AppointmentButton)day.AllDay.Children[allDayCount++]).Update(item, null);
+            }
+            if (day.AllDay.Children.Count > allDayCount)
+                day.AllDay.Children.RemoveRange(allDayCount, day.AllDay.Children.Count - allDayCount);
+
+            var slots = WeekLayout.TimedDay(events[i], date);
+            for (var j = 0; j < slots.Count; j++)
+            {
+                if (day.Timed.Count <= j)
+                {
+                    var button = new AppointmentButton(edit, false);
+                    if (canMove is not null) EnableDrag(button, day);
+                    day.Timed.Add(button);
+                    day.Canvas.Children.Add(button);
+                }
+                day.Timed[j].Update(slots[j].Event, slots[j]);
+            }
+            if (day.Timed.Count > slots.Count)
+            {
+                var remove = day.Timed.Count - slots.Count;
+                // Timed buttons always follow the optional drop marker.
+                day.Canvas.Children.RemoveRange(day.Canvas.Children.Count - remove, remove);
+                day.Timed.RemoveRange(slots.Count, remove);
+            }
+            day.Position();
+        }
+    }
+
+    private void EnableDrag(AppointmentButton button, DayColumn day)
+    {
+        button.PreviewMouseLeftButtonDown += (_, args) =>
+            button.Pressed = canMove!(button.Slot!.Event) ? args.GetPosition(button) : null;
+        button.PreviewMouseLeftButtonUp += (_, _) => button.Pressed = null;
+        button.LostMouseCapture += (_, _) => button.Pressed = null;
         button.PreviewMouseMove += (_, args) =>
         {
-            if (pressed is not { } start || args.LeftButton != MouseButtonState.Pressed || dragging is not null) return;
+            if (button.Pressed is not { } start || args.LeftButton != MouseButtonState.Pressed || dragging is not null) return;
             var cursor = args.GetPosition(button);
             if (Math.Abs(cursor.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(cursor.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-            pressed = null;
+            button.Pressed = null;
             args.Handled = true;
-            var clippedMinutes = Math.Max(0, (date.ToDateTime(TimeOnly.MinValue) - slot.Event.Start).TotalMinutes);
+            var slot = button.Slot!;
+            var clippedMinutes = Math.Max(0, (day.Date.ToDateTime(TimeOnly.MinValue) - slot.Event.Start).TotalMinutes);
             var withinEvent = Math.Clamp(start.Y, 0, Math.Max(0, slot.EndMinute - slot.StartMinute));
             dragging = new(slot.Event, clippedMinutes + withinEvent);
             button.ReleaseMouseCapture();
@@ -133,8 +187,9 @@ public sealed class WeekView : UserControl
         };
     }
 
-    private void EnableDrop(Canvas canvas, DateOnly date, Action<CalendarEvent, DateOnly, TimeOnly> moveEvent)
+    private void EnableDrop(DayColumn day, Action<CalendarEvent, DateOnly, TimeOnly> moveEvent)
     {
+        var canvas = day.Canvas;
         canvas.AllowDrop = true;
         var caption = new TextBlock { Foreground = NativeTheme.OnAccent, FontSize = 11, FontWeight = FontWeights.SemiBold };
         var marker = new Border
@@ -170,6 +225,7 @@ public sealed class WeekView : UserControl
             args.Handled = true;
             if (!Accepts(args)) { args.Effects = DragDropEffects.None; return; }
             var item = dragging!.Event;
+            var date = day.Date;
             var time = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(Minute(args)));
             args.Effects = DragDropEffects.Move;
             Dispatcher.InvokeAsync(() => moveEvent(item, date, time), DispatcherPriority.Background);
@@ -183,18 +239,47 @@ public sealed class WeekView : UserControl
         return grid;
     }
     private static void Add(Grid grid, UIElement element, int column) { Grid.SetColumn(element, column); grid.Children.Add(element); }
-    private static Button EventButton(CalendarEvent item, Action<CalendarEvent> edit)
+    private sealed class AppointmentButton : Button
     {
-        var description = $"{item.Title}\n{CalendarTime.Describe(item)}\n{item.Location}";
-        var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold, FontSize = 12 });
-        if (!item.AllDay) content.Children.Add(new TextBlock { Text = $"{item.Start:t} – {item.End:t}", FontSize = 10, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-        var button = new Button { Content = content, ToolTip = description, Style = NativeTheme.Style("CalendarEvent"), ClipToBounds = true,
-            Background = item.AllDay ? NativeTheme.TealSoft : NativeTheme.Soft, Foreground = CalendarPalette.Color(item.CalendarId),
-            BorderBrush = CalendarPalette.Color(item.CalendarId), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Top };
-        System.Windows.Automation.AutomationProperties.SetName(button, description);
-        button.Click += (_, _) => edit(item);
-        return button;
+        private readonly TextBlock title = new() { TextTrimming = TextTrimming.CharacterEllipsis,
+            FontWeight = FontWeights.SemiBold, FontSize = 12 };
+        private readonly TextBlock? time;
+        private CalendarEvent? current;
+        public WeekSlot? Slot { get; private set; }
+        public Point? Pressed { get; set; }
+
+        public AppointmentButton(Action<CalendarEvent> edit, bool allDay)
+        {
+            Style = NativeTheme.Style("CalendarEvent");
+            ClipToBounds = true;
+            HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            VerticalContentAlignment = VerticalAlignment.Top;
+            Background = allDay ? NativeTheme.TealSoft : NativeTheme.Soft;
+            var content = new StackPanel();
+            content.Children.Add(title);
+            if (!allDay)
+            {
+                time = new TextBlock { FontSize = 10, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+                content.Children.Add(time);
+            }
+            Content = content;
+            Click += (_, _) => { if (current is not null) edit(current); };
+        }
+
+        public void Update(CalendarEvent item, WeekSlot? slot)
+        {
+            Pressed = null;
+            Slot = slot;
+            current = item;
+            title.Text = item.Title;
+            Foreground = BorderBrush = CalendarPalette.Color(item.CalendarId);
+            var description = $"{item.Title}\n{CalendarTime.Describe(item)}\n{item.Location}";
+            ToolTip = description;
+            System.Windows.Automation.AutomationProperties.SetName(this, description);
+            if (slot is null) return;
+            time!.Text = $"{item.Start:t} – {item.End:t}";
+            Height = Math.Min(1440 - slot.StartMinute, Math.Max(20, slot.EndMinute - slot.StartMinute - 2));
+            Canvas.SetTop(this, slot.StartMinute);
+        }
     }
 }

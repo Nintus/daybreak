@@ -45,6 +45,7 @@ public static class Recurrence
     {
         if (days is < 1 or > 1096 || first.DayNumber > DateOnly.MaxValue.DayNumber - days)
             throw new ArgumentOutOfRangeException(nameof(days));
+        var useRust = CalendarEngine.UsingRust;
         var from = first.ToDateTime(TimeOnly.MinValue);
         var through = from.AddDays(days);
         // A calendar's display offset is always less than a day. Reject distant UTC
@@ -90,9 +91,9 @@ public static class Recurrence
             // no skipped dates cannot run out in this window, we can jump ahead.
             // Near its end a zoned series must still count valid times from the seed.
             var checkLimit = item.Recurrence.Count is { } limit && CandidateUpperBound(seed, item.Recurrence, latest) > limit;
-            var countInEngine = checkLimit && CalendarEngine.UsingRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
+            var countInEngine = checkLimit && useRust && (zone is null || zone.Equals(TimeZoneInfo.Utc));
             var start = checkLimit && !countInEngine ? seed : earliest;
-            var candidates = CalendarEngine.UsingRust
+            var candidates = useRust
                 ? CalendarEngine.Candidates(seed, item.Recurrence, start, latest, countInEngine)
                 : ManagedCandidates(seed, item.Recurrence, start, latest);
             foreach (var date in candidates)

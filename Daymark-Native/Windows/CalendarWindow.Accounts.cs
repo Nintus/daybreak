@@ -9,6 +9,8 @@ namespace Daymark.Windows;
 public sealed partial class CalendarWindow
 {
     private AccountService? accountService;
+    private Task? accountStartup;
+    private bool managingAccounts;
     private IReadOnlyList<CachedCalendar> providerCalendars = [];
     private CalendarDocument? combinedLocal, combinedView;
     private CalendarDocument ViewDocument
@@ -26,33 +28,38 @@ public sealed partial class CalendarWindow
         }
     }
     private bool IsProviderEvent(CalendarEvent item) => providerCalendars.Any(c => c.Calendar.Id == item.CalendarId);
+    private Task<AccountService> OpenAccountCacheAsync() =>
+        Task.Run(() => new AccountService(Path.GetDirectoryName(store.Path)!));
     private async Task LoadAccountsAsync()
     {
+        // An offline-only profile has no provider cache. Create it on the
+        // first explicit visit to Accounts, including for imported drafts.
+        if (!File.Exists(Path.Combine(Path.GetDirectoryName(store.Path)!, "accounts.sqlite"))) return;
         try
         {
-            var loaded = await Task.Run(() =>
-            {
-                var service = new AccountService(Path.GetDirectoryName(store.Path)!);
-                return (Service: service, Calendars: service.Read());
-            });
-            if (!IsLoaded) return;
-            accountService = loaded.Service;
-            if (loaded.Calendars.Count == 0) return;
-            providerCalendars = loaded.Calendars; combinedView = null; Refresh();
+            accountService = await OpenAccountCacheAsync();
+            var cached = await Task.Run(accountService.Read);
+            if (!IsLoaded || cached.Count == 0) return;
+            providerCalendars = cached; combinedView = null; Refresh();
         }
         catch (Exception error) { status.Text = "Local calendar available · " + AccountService.ErrorMessage(error); }
     }
     private async void ManageAccounts()
     {
-        if (accountService is null) { MessageBox.Show(this, "The account cache is not available yet. Your local calendar still works.", "Calendar accounts"); return; }
-        new AccountsDialog(accountService) { Owner = this }.ShowDialog();
+        if (managingAccounts) return;
+        managingAccounts = true;
         try
         {
-            var cached = await Task.Run(accountService.Read);
+            if (accountStartup is not null) await accountStartup;
+            var service = accountService ??= await OpenAccountCacheAsync();
+            if (!IsLoaded) return;
+            new AccountsDialog(service) { Owner = this }.ShowDialog();
+            var cached = await Task.Run(service.Read);
             if (!IsLoaded) return;
             providerCalendars = cached; combinedView = null; Refresh();
         }
         catch (Exception error) { status.Text = AccountService.ErrorMessage(error); }
+        finally { managingAccounts = false; }
     }
     private void ShowProviderEvent(CalendarEvent item)
     {

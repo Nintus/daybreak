@@ -107,7 +107,7 @@ public sealed partial class CalendarWindow : Window
         searchDelay.Tick += (_, _) => { searchDelay.Stop(); RefreshAgenda(); NativeMotion.Reveal(agenda); };
         Closed += (_, _) => searchDelay.Stop();
         InitializeReminders(testCalendar);
-        Loaded += async (_, _) => await LoadAccountsAsync();
+        Loaded += (_, _) => accountStartup ??= LoadAccountsAsync();
         InputBindings.Add(new KeyBinding(new ActionCommand(() => { search.Focus(); search.SelectAll(); }), Key.F, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new ActionCommand(GoToDate), Key.G, ModifierKeys.Control));
         Refresh();
@@ -165,7 +165,9 @@ public sealed partial class CalendarWindow : Window
             monthTitle.Text = viewMode == CalendarViewMode.Day ? selected.ToString("ddd, MMM d, yyyy")
                 : $"{first:MMM d} – {first.AddDays(6):MMM d, yyyy}";
             monthTitle.FontSize = 20;
-            calendarContent.Content = new WeekView(displayed, selected,
+            if (calendarContent.Content is WeekView existing && existing.SingleDay == (viewMode == CalendarViewMode.Day))
+                existing.Update(displayed, selected, renderedToday.Value);
+            else calendarContent.Content = new WeekView(displayed, selected,
                 date => { selected = date; month = new(date.Year, date.Month, 1); search.Clear(); Refresh(); },
                 item => ShowEditor(item),
                 (date, time) => { selected = date; month = new(date.Year, date.Month, 1); search.Clear(); Refresh(); ShowEditor(null, time); },
