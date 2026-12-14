@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Daymark.Core;
 
+if (args is ["--require-rust"] && !NativeRecurrence.Available)
+    throw new InvalidOperationException("The Rust engine was requested but could not be loaded.");
+if (args.Length > 0 && args is not ["--require-rust"]) throw new ArgumentException("Expected --require-rust or no arguments.");
 var zone = CalendarTime.FindZone("America/New_York");
 var results = new List<object>();
 var first = Fixture.Anchor;
@@ -22,6 +25,7 @@ Measure("counted-series-month", series.Events.Count, () => Recurrence.InRange(se
 Console.WriteLine(JsonSerializer.Serialize(new
 {
     runtime = RuntimeInformation.FrameworkDescription,
+    engine = NativeRecurrence.Available ? "rust" : "managed",
     architecture = RuntimeInformation.ProcessArchitecture.ToString(),
     samples = 21,
     results

@@ -4,4 +4,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Daymark.Tests" />
+    <InternalsVisibleTo Include="Daymark.Benchmarks" />
+    <InternalsVisibleTo Include="Daymark.WindowsChecks" />
+  </ItemGroup>
 </Project>

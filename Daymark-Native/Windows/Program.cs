@@ -75,7 +75,8 @@ public sealed partial class CalendarWindow : Window
         this.store = store;
         history = new CalendarHistory(document);
         this.document = history.Current;
-        displayed = this.document.InZone(displayZone);
+        // Refresh projects just the visible range after the layout is initialized.
+        displayed = CalendarDocument.Empty();
         month = new DateOnly(selected.Year, selected.Month, 1);
         Title = "Daymark" + (testCalendar ? " — Test calendar" : "");
         Width = 1240; Height = 820; MinWidth = 860; MinHeight = 620;

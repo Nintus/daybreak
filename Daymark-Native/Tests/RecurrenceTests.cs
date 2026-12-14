@@ -181,6 +181,48 @@ internal static class RecurrenceTests
             var expanded = Recurrence.InRange(new(3, events), new(2026, 11, 1), 42, TimeZoneInfo.Utc);
             check(expanded.Events.Count == 42000 && expanded.Days(new(2026, 11, 1), 42).All(day => day.Count == 1000));
         });
+        test("far-edge time zones and long events survive the UTC range prefilter", () =>
+        {
+            var east = TimeZoneInfo.CreateCustomTimeZone("East", TimeSpan.FromHours(14), "East", "East");
+            var west = TimeZoneInfo.CreateCustomTimeZone("West", TimeSpan.FromHours(-12), "West", "West");
+            var first = new DateOnly(2026, 11, 1);
+            var midnight = first.ToDateTime(TimeOnly.MinValue);
+            CalendarEvent At(DateTime start, int minutes) => CalendarTime.Anchor(
+                new(Guid.NewGuid(), "Travel", start, start.AddMinutes(minutes)), TimeZoneInfo.Utc);
+            var events = new CalendarDocument(3, [
+                At(midnight.AddHours(-14).AddMinutes(-1), 2), At(midnight.AddHours(35).AddMinutes(59), 2),
+                At(midnight.AddDays(-367), 370 * 1440), At(midnight.AddHours(-15), 60), At(midnight.AddHours(36), 20)
+            ]);
+            foreach (var zone in new[] { east, west, TimeZoneInfo.Utc })
+            {
+                var expected = events.InZone(zone).Events.Where(e => e.Start < midnight.AddDays(1) && e.End > midnight);
+                check(Recurrence.InRange(events, first, 1, zone).Events.SequenceEqual(expected));
+            }
+        });
+        test("search preserves cross-field queries, hidden calendars and moved or cancelled exceptions", () =>
+        {
+            var single = daily with { Id = Guid.NewGuid(), Title = "Café", Location = "Atrium", Notes = "Review", Recurrence = null };
+            var doc = movedDoc.WithEvents([single, .. movedDoc.Events]);
+            var first = new DateOnly(2026, 1, 1);
+            check(CalendarSearch.Find(doc, "CAFÉ\nAtRIum", first, TimeZoneInfo.Utc).Single() == single);
+            check(CalendarSearch.Find(doc, "review", first, TimeZoneInfo.Utc).Single() == single);
+            check(CalendarSearch.Find(doc, "Series", first, TimeZoneInfo.Utc).Count == 3);
+            check(CalendarSearch.Find(doc, "Moved", first, TimeZoneInfo.Utc).Single().OriginalStart == daily.Start);
+            check(CalendarSearch.Find(doc, "series", first, TimeZoneInfo.Utc, new HashSet<string> { "personal" }).Count == 0);
+            var cancelled = CalendarChanges.CancelOccurrence(doc, exception);
+            check(CalendarSearch.Find(cancelled, "moved", first, TimeZoneInfo.Utc).Count == 0);
+            check(CalendarSearch.Find(cancelled, "series", first, TimeZoneInfo.Utc).Count == 3);
+        });
+        test("counted zoned series keep skipped hours and exceptions across page boundaries", () =>
+        {
+            var seed = new DateTime(2025, 1, 1, 2, 30, 0);
+            var anchored = CalendarTime.Anchor(Event(seed, new(RecurrenceFrequency.Daily, Count: 600)), ny);
+            var last = seed.AddDays(601); // two spring gaps, neither uses a count
+            var final = Expand(anchored, DateOnly.FromDateTime(last), 10);
+            check(final.Count == 1 && final[0].OriginalStart == last);
+            var cancelled = CalendarChanges.CancelOccurrence(new(3, [anchored]), final[0]);
+            check(Recurrence.InRange(cancelled, DateOnly.FromDateTime(last), 10, TimeZoneInfo.Utc).Events.Count == 0);
+        });
         test("explicit default weekdays do not falsely reset a series schedule", () =>
         {
             var implicitDay = daily with { Recurrence = new(RecurrenceFrequency.Weekly) };

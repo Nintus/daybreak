@@ -5,6 +5,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $PackagePath).Path
+$runtime = Get-Content -LiteralPath (Join-Path $packageRoot 'Daymark.runtimeconfig.json') -Raw | ConvertFrom-Json
+$rustEnabled = $runtime.runtimeOptions.configProperties.'Daymark.RustRecurrence' -eq $true
+if ($rustEnabled -and -not (Test-Path -LiteralPath (Join-Path $packageRoot 'daymark_engine.dll') -PathType Leaf)) {
+    throw 'The Rust-enabled package is missing its calendar engine.'
+}
 $binaries = @('Daymark.exe', 'Daymark.dll', 'Daymark.Core.dll', 'Daymark.Providers.dll', 'Daymark.Migration.dll')
 $reference = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $packageRoot 'Daymark.dll'))
 if (-not $reference.ProductVersion.Contains($Commit, [StringComparison]::OrdinalIgnoreCase)) {
@@ -26,7 +31,7 @@ foreach ($required in @('Assets/Manrope-OFL.txt', 'docs/BRAND.md', 'LICENSE.txt'
     }
 }
 @{ commit = $Commit; run = $RunId; product = 'Daymark'; version = $reference.ProductVersion;
-    signatureStatus = 'unsigned'; configuration = 'Release' } |
+    signatureStatus = 'unsigned'; configuration = 'Release'; rustRecurrence = $rustEnabled } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageRoot 'build.json') -Encoding utf8
 $sumsPath = Join-Path $packageRoot 'SHA256SUMS'
 $lines = Get-ChildItem -LiteralPath $packageRoot -Recurse -File |

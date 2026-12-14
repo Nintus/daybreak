@@ -61,6 +61,7 @@ internal static class WindowBenchmark
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 events = document.Events.Count, anchor,
+                engine = NativeRecurrence.Available ? "rust" : "managed",
                 appAndLoadMs = Math.Round(load, 2),
                 firstContentRenderedMs = Math.Round(firstRender, 2),
                 medianMonthLayoutMs = Math.Round(times[times.Count / 2], 2),

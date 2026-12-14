@@ -9,6 +9,22 @@ on:
 permissions:
   contents: read
 jobs:
+  shared-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.403'
+      - name: Check and test the portable Rust library
+        working-directory: Daymark-Native/Engine
+        run: |
+          cargo test --locked --offline --release
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo fmt --check
+      - name: Exercise the native interface from .NET on Linux
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
   windows:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -17,12 +33,32 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.403'
-      - name: Test calendar core
-        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release
+      - name: Test the managed calendar core
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -- --require-managed
+      - name: Verify recurrence parity with the Windows Rust library
+        run: dotnet run --project Daymark-Native/Tests/Daymark.Tests.csproj -c Release -p:DaymarkRust=true -- --require-rust
       - name: Test native efficiency and protected account storage
-        run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release
+        run: dotnet run --project Daymark-Native/WindowsChecks/Daymark.WindowsChecks.csproj -c Release -p:DaymarkRust=true -- --require-rust
+      - name: Compare managed and Rust calendar workloads
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/performance | Out-Null
+          dotnet build Daymark-Native/Benchmarks/Daymark.Benchmarks.csproj -c Release -p:DaymarkRust=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:DOTNET_TieredCompilation = '0'
+          $bench = 'Daymark-Native/Benchmarks/bin/Release/net10.0/Daymark.Benchmarks.dll'
+          dotnet $bench --require-rust > artifacts/performance/rust.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:DAYMARK_RECURRENCE_ENGINE = 'managed'
+          dotnet $bench > artifacts/performance/managed.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rust = Get-Content artifacts/performance/rust.json -Raw | ConvertFrom-Json
+          $managed = Get-Content artifacts/performance/managed.json -Raw | ConvertFrom-Json
+          if ($managed.engine -ne 'managed' -or (Compare-Object $rust.results $managed.results -Property scenario, events, rows)) {
+            throw 'Calendar benchmark results differ between engines.'
+          }
       - name: Publish identifiable Windows build
-        run: dotnet publish Daymark-Native/Windows/Daymark.Windows.csproj -c Release -r win-x64 --self-contained true -p:SourceRevisionId=${{ github.sha }} -o artifacts/windows
+        run: dotnet publish Daymark-Native/Windows/Daymark.Windows.csproj -c Release -r win-x64 --self-contained true -p:DaymarkRust=true -p:SourceRevisionId=${{ github.sha }} -o artifacts/windows
       - name: Include application and runtime licenses
         shell: pwsh
         run: |
