@@ -54,14 +54,14 @@ pub struct Set{
 pub struct Options{
     pub theme:Theme,pub accent:u32,pub custom_dark:bool,pub mode:Mode,
     pub hidden:HashSet<String>,pub sync:bool,pub metered:bool,pub collapsed:bool,pub zone:String,
-    pub first_day:u8,pub multi_days:u8,pub second_zone:String,
+    pub month_overview:bool,pub first_day:u8,pub multi_days:u8,pub second_zone:String,
     pub hours:planning::Hours,pub default_reminder:Option<i32>,pub show_tasks:bool,pub task_list:Option<String>,
     pub sets:Vec<Set>,pub active:Option<usize>,pub calendar:String,pub duration:i64,
     pub close:CloseMode,pub twenty_four:bool,pub reminder_calendars:HashSet<String>,pub reminders:bool,pub reduced:bool,pub hour_height:u32,
 }
 impl Default for Options{
     fn default()->Self{
-        Self{first_day:0,multi_days:3,second_zone:String::new(),theme:Theme::Paper,accent:0x3563ba,custom_dark:false,mode:Mode::Week,hidden:HashSet::new(),sync:true,metered:false,
+        Self{month_overview:false,first_day:0,multi_days:3,second_zone:String::new(),theme:Theme::Paper,accent:0x3563ba,custom_dark:false,mode:Mode::Week,hidden:HashSet::new(),sync:true,metered:false,
             collapsed:false,zone:String::new(),hours:Default::default(),show_tasks:true,task_list:None,default_reminder:None,sets:vec![],active:None,calendar:"personal".into(),duration:60,twenty_four:false,
             close:CloseMode::Ask,reminder_calendars:HashSet::new(),reminders:true,reduced:false,hour_height:60}
     }
@@ -75,7 +75,7 @@ pub enum Message{
     IncludePreferences(bool),Start(Page),RetryFile,LastGood,Tick,Resize(WindowSize),Place(WindowPlacement),SavePlace,TimelineReady,Scroll(u8),Scrolled(u8,bool),Scheme(ColorScheme),Page(Page),Close,Quit,Hooked(bool),Answer(ContentDialogResult),CloseSetting(CloseMode),Restored(bool),Smoke(usize),Benchmark(benchmark::Step),FocusSearch,
     RangePreview(Option<selection::Interval>),DraftRange(selection::Interval),
     Preview(Option<Target>),Pick(Target),DropAt(Target),Move,MoveDate(String),MoveClock(String),MoveLate(bool),Offset(i64),ApplyMove,
-    Mode(Mode),OpenMonth(Date),FirstDay(u8),Days(u8),Secondary(String),Today,Step(i32),Select(Date,bool),ScheduleDay(Date),New(Date,u32),Show(EventKey,EventAction),Theme(Theme),Custom(u32),Dark(bool),ToggleSidebar,CloseSidebar,
+    Mode(Mode),MonthOverview(bool),OpenMonth(Date),FirstDay(u8),Days(u8),Secondary(String),Today,Step(i32),Select(Date,bool),ScheduleDay(Date),New(Date,u32),Show(EventKey,EventAction),Theme(Theme),Custom(u32),Dark(bool),ToggleSidebar,CloseSidebar,
     Plan(planning::Request),DefaultReminder(Option<i32>),Filter(filters::Filter),ToggleCalendar(String,bool),Search(String),Zone(String),ApplyZone,Jump(String),Go,
     Automatic(bool),Metered(bool),Clock(bool),Reduced(bool),Duration(i64),Scale(u32),
     Client(String),Configure(Provider),Meeting(Uuid,daymark_calendar::sync::Destination),OpenLink(&'static str),Connect(Provider),Reconnect(Uuid),RefreshAll,Refresh(Uuid),Cancel,Progress(Uuid,String),
@@ -138,7 +138,7 @@ impl Component for Daymark {
         options.active=options.active.filter(|i|*i<options.sets.len());
         let display=daymark_calendar::zone(&options.zone).unwrap_or_else(device_zone);
         let today=today(display);
-        if input.benchmark.is_some(){options.mode=Mode::Month;}
+        if input.benchmark.is_some(){options.mode=Mode::Month;options.month_overview=std::env::args().any(|s|s=="--overview");}
         let date=if profile.demo&&input.benchmark.is_none(){demo::monday(today)+Span::days(2)}else{today};
         if options.mode==Mode::WorkWeek&&date.weekday().num_days_from_monday()>=5{options.mode=Mode::Day;}
         let library=Library::new(profile,Arc::clone(&input.document));
@@ -273,6 +273,7 @@ impl Component for Daymark {
                 }else{self.date};
                 self.show_date(day);self.preferences()
             }
+            MonthOverview(value)=>self.update_options(|o|o.month_overview=value),
             OpenMonth(day)=>{self.mode=crate::app::Mode::Month;self.show_date(day);Ok(())}
             FirstDay(offset)=>{self.options.first_day=offset.min(6);self.reload();self.preferences()}
             Days(n)=>{self.options.multi_days=n.clamp(2,7);self.reload();self.preferences()}
@@ -329,6 +330,14 @@ impl Daymark{
     fn timeline_is_open(&self)->bool{self.page==Page::Calendar&&matches!(self.mode,Mode::Day|Mode::Week|Mode::Multi|Mode::WorkWeek)}
     fn persist_bounds(&mut self)->Check<()>{
         if !self.compact_test&&let Some(value)=self.placement.take(){self.profile.put("placement.json",&platform::Bounds::from(value))?;}
+        Ok(())
+    }
+    // Keep saved and live preferences in sync if the file can't be replaced.
+    fn update_options(&mut self,change:impl FnOnce(&mut Options))->Check<()>{
+        let mut next=self.options.clone();
+        change(&mut next);
+        self.profile.put("windows.json",&next)?;
+        self.options=next;
         Ok(())
     }
     fn preferences(&self)->Check<()>{self.profile.put("windows.json",&self.options)}

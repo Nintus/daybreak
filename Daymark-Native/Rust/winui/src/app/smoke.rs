@@ -39,7 +39,7 @@ impl Daymark{
         let messages=[
             Message::Page(Page::Welcome),Message::Start(Page::Calendar),Message::FirstDay(6),Message::Mode(Mode::Year),Message::Days(4),
             Message::Mode(Mode::Multi),Message::Secondary(if self.display==chrono_tz::Asia::Tokyo{"UTC".into()}else{"Asia/Tokyo".into()}),
-            Message::ApplyZone,Message::Mode(Mode::WorkWeek),Message::Mode(Mode::Week),Message::Secondary(String::new()),Message::ApplyZone,Message::FirstDay(0),Message::Step(1),Message::Step(-1),Message::Mode(Mode::Month),Message::Mode(Mode::Day),Message::Mode(Mode::Agenda),
+            Message::ApplyZone,Message::Mode(Mode::WorkWeek),Message::Mode(Mode::Week),Message::Secondary(String::new()),Message::ApplyZone,Message::FirstDay(0),Message::Step(1),Message::Step(-1),Message::Mode(Mode::Month),Message::MonthOverview(true),Message::Step(1),Message::Step(-1),Message::MonthOverview(false),Message::Mode(Mode::Day),Message::Mode(Mode::Agenda),
             Message::Page(Page::Accounts),Message::Page(Page::Setup(Provider::Google)),Message::Page(Page::Setup(Provider::Microsoft)),
             Message::Page(Page::Settings),Message::Theme(Theme::Horizon),Message::Theme(Theme::Oled),Message::Theme(Theme::Custom),
             Message::Mode(Mode::Week),Message::New(self.date,630),Message::Page(Page::Calendar),Message::Search("Design".into()),
@@ -49,6 +49,10 @@ impl Daymark{
         if step==0&&self.options.close!=CloseMode::Ask{return Err("The initial close behavior was not Ask.")}
         if let Some(msg)=messages.get(step){
             self.update(msg.clone(),ctx);
+            if let Message::MonthOverview(value)=msg
+                &&(self.options.month_overview!=*value||self.profile.get::<Options>("windows.json")?.month_overview!=*value){
+                return Err("Month view preference was not saved.")
+            }
             return Ok(Some((if self.timeline_is_open(){520}else{145},step+1)))
         }
         let next=match step-messages.len(){

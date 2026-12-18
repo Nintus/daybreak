@@ -8,7 +8,7 @@ The development machine runs Windows 11 x64 with Windows App Runtime 2.x. The op
 | --- | --- |
 | Start and close | Opened the Paper week, closed with the title bar and Alt+F4, cancelled the first prompt, chose the tray and reopened the same window. An unsaved draft survived reopening. Reset the close preference and quit. |
 | Navigation | Used the native view menu and shortcuts, switched views and display zones, opened a second Tokyo clock, tried a narrow window and opened the calendar drawer. |
-| Editing | Moved a timed event to another day, resized a one-hour event to 90 minutes, moved an all-day event, and used Undo. A December 31 draft crossed into January. Attempting to leave a dirty draft offered a choice. |
+| Editing | Moved a timed event to another day, resized a one-hour event to 90 minutes, moved an all-day event, and used Undo. A December 31 draft crossed into January. Dragged up and down on blank time and double-clicked at a quarter hour. The month overview and **+ more** both opened the expected four appointments. Attempting to leave a dirty draft offered a choice. |
 | Planning | Used task estimates, Find time, conflict checking and a draft that could be cancelled before booking. |
 | Accounts | Tried fictional Google and Microsoft calendars. Checked choosing calendars, updating, read-only event details, disabled example links, protected local storage and explicit opt-in reminders. |
 | Transfer | Reviewed a fictional account suggestion, local calendar file and preference. The sample does not scan installed apps. Reviewed and restored a local profile with sample connections and undid the restore. |
@@ -34,7 +34,18 @@ Three optimized runs with 10,000 synthetic appointments, motion enabled and rapi
 | Tray idle, one logical core | 0.00% | 0.05% | 0.02% |
 | Private memory while visible | 165.3 MiB | 173.4 MiB | 167.3 MiB |
 
-First callback includes the calendar load after the fixture was created. Page time ends at the next dispatcher callback. These measurements do not measure pixels on screen. The earlier WPF harness used different boundaries. Each idle interval lasts about 65 seconds. Windows rounds small CPU samples. An earlier build sometimes stayed above 12% of a core after rapid paging. Moving dynamic fills out of animated button backgrounds resolved that symptom in these runs. Memory and live sync still warrant profiling on other devices.
+First callback includes the calendar load after the fixture was created. Page time ends at the next dispatcher callback. These measurements do not measure pixels on screen. The earlier WPF harness used different boundaries. Each idle interval lasts about 65 seconds. Windows rounds small CPU samples. A later test reproduced high foreground CPU even with static colors. No single change to brushes or text controls established a fix.
+
+Use `--profile-window` to compare how Month and Week behave in the foreground and after showing the same window without activating it. Add `--overview` to exercise the compact Month option. Each JSON row includes foreground time and aggregate [Windows object request](https://learn.microsoft.com/en-us/windows/win32/winauto/wm-getobject) counts for Daymark. It never identifies another process, inspects its data or filters accessibility messages.
+
+| Nine-second sample, one logical core | Month | Week |
+| --- | ---: | ---: |
+| Focused, repeated UI Automation requests (run 27) | 45.20% | 13.71% |
+| Inactive, zero requests (run 27) | 0.00% | 0.17% |
+| Focused, zero requests (run 30) | 0.00% | 0.00% |
+| Inactive, zero requests (run 30) | 0.17% | 0.17% |
+
+Run 27 recorded 180 and 260 UI Automation root requests respectively in the foreground. The short runs show an association, not the identity of the caller or proof of cause. Keep the high foreground readings open for further testing alongside longer idle and live-sync runs.
 
 ## Outstanding checks
 

@@ -37,6 +37,7 @@ fn settings(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     items.push(heading("Calendar display",p).into());
     items.push(row(25.,(flag(ctx,"24-hour clock",o.twenty_four,Msg::Clock),flag(ctx,"Reduce motion",o.reduced,Msg::Reduced),
         flag(ctx,"Reminders",o.reminders,Msg::Reminder))).into());
+    items.push(flag(ctx,"Use counts and colors in Month view",o.month_overview,Msg::MonthOverview).into());
     items.push(row(10.,(plain(ctx,"Reminders",Msg::Page(Page::Reminders)),plain(ctx,"Tasks",Msg::Page(Page::Tasks)),
         plain(ctx,"Undo",Msg::Undo(false)).is_enabled(app.library.can_undo()),plain(ctx,"Redo",Msg::Undo(true)).is_enabled(app.library.can_redo()))).into());
     if !app.owners.is_empty(){

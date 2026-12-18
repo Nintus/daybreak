@@ -159,9 +159,64 @@ pub fn reminder(){
     unsafe{Shell_NotifyIconW(NIM_MODIFY,&data);}
 }
 
+// Isolated benchmarks count message categories only. WinUI receives every
+// message, with its original arguments. No process names, other windows,
+// request parameters or assistive technology data are retained.
+#[derive(Default)]
+struct WindowSample{
+    requests:[u32;4],
+    active:Option<std::time::Instant>,
+    foreground:std::time::Duration,
+}
+thread_local!{
+    static SAMPLE:RefCell<Option<WindowSample>>=const{RefCell::new(None)};
+}
+pub fn begin_sample(){
+    let Some(win)=window()else{return};
+    // SAFETY: compare the foreground handle to our own without retaining it.
+    let focused=unsafe{GetForegroundWindow()}==win.hwnd;
+    SAMPLE.with(|c|*c.borrow_mut()=Some(WindowSample{
+        active:focused.then(std::time::Instant::now),..Default::default()
+    }));
+}
+pub fn end_sample()->serde_json::Value{
+    let reading=SAMPLE.with(|c|c.borrow_mut().take()).unwrap_or_default();
+    let [uia,accessible,class,other]=reading.requests;
+    let active=reading.foreground+reading.active.map_or(std::time::Duration::ZERO,|s|s.elapsed());
+    serde_json::json!({"uia":uia,"accessible":accessible,"class":class,"other":other,"foreground_ms":active.as_millis()})
+}
+fn count_request(msg:u32,wp:WPARAM,lp:LPARAM){
+    SAMPLE.with(|v|{
+        let mut current=v.borrow_mut();
+        let Some(reading)=current.as_mut()else{return};
+        if msg==WM_ACTIVATE{
+            if let Some(t)=reading.active.take(){reading.foreground+=t.elapsed();}
+            if wp & 0xffff != WA_INACTIVE as usize{reading.active=Some(std::time::Instant::now());}
+        }else{
+            let index=match lp as i32{
+                -25=>0, // UiaRootObjectId
+                OBJID_CLIENT=>1,
+                OBJID_QUERYCLASSNAMEIDX=>2,
+                _=>3,
+            };
+            reading.requests[index]=reading.requests[index].saturating_add(1);
+        }
+    });
+}
+/// Only used to compare a foreground and inactive window in a disposable
+/// benchmark. This keeps the calendar visible without stealing focus back.
+pub fn show_inactive()->bool{
+    let Some(win)=window().filter(|w|w.hidden.get())else{return false};
+    // SAFETY: this is our own live HWND on its owning thread.
+    unsafe{ShowWindow(win.hwnd,SW_SHOWNOACTIVATE);}
+    win.remove_icon();
+    true
+}
+
 unsafe extern "system" fn dispatch(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM,_id:usize,_data:usize)->LRESULT{
     if let Some(w)=window().filter(|w|w.hwnd==hwnd){
         match msg{
+            WM_GETOBJECT|WM_ACTIVATE=>count_request(msg,wp,lp),
             WM_TIMECHANGE=>{let _=w.sender.send(Message::Tick);}
             WM_POWERBROADCAST if wp==PBT_APMRESUMEAUTOMATIC as usize=>{let _=w.sender.send(Message::Tick);}
             WM_CLOSE if !w.leaving.get()=>{

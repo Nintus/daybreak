@@ -11,6 +11,8 @@ const INVALID:&str="Choose a supported Daymark local profile backup.";
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ViewSettings{
+    #[serde(default)]
+    month_overview:bool,
     theme:Theme,accent:u32,custom_dark:bool,mode:Mode,first_day:u8,multi_days:u8,
     zone:String,second_zone:String,hours:planning::Hours,twenty_four:bool,
     hour_height:u32,collapsed:bool,reduced:bool,default_reminder:Option<i32>,duration:i64,
@@ -46,7 +48,7 @@ impl Layout{
         Self{sets,calendar:fallback(&o.calendar),show_tasks:o.show_tasks,task_list:o.task_list.clone(),
             hidden:o.hidden.iter().filter(|id|local(id)).cloned().collect(),
             preferences:include.then(||ViewSettings{
-                theme:o.theme,accent:o.accent,custom_dark:o.custom_dark,mode:o.mode,first_day:o.first_day,
+                month_overview:o.month_overview,theme:o.theme,accent:o.accent,custom_dark:o.custom_dark,mode:o.mode,first_day:o.first_day,
                 multi_days:o.multi_days,zone:o.zone.clone(),second_zone:o.second_zone.clone(),hours:o.hours.clone(),
                 twenty_four:o.twenty_four,hour_height:o.hour_height,collapsed:o.collapsed,reduced:o.reduced,
                 default_reminder:o.default_reminder,duration:o.duration,
@@ -81,6 +83,7 @@ impl Layout{
         o.hidden.retain(|id|id.starts_with("remote-"));o.hidden.extend(self.hidden.iter().cloned());
         o.sets.clone_from(&self.sets);o.active=None;
         if let Some(v)=&self.preferences{
+            o.month_overview=v.month_overview;
             o.theme=v.theme;o.accent=v.accent;o.custom_dark=v.custom_dark;o.mode=v.mode;
             o.first_day=v.first_day;o.multi_days=v.multi_days;o.zone.clone_from(&v.zone);
             o.second_zone.clone_from(&v.second_zone);o.hours=v.hours.clone();o.twenty_four=v.twenty_four;
@@ -181,7 +184,7 @@ mod tests{
         let document=demo::calendar("2026-12-15".parse().unwrap());
         let set=Set{name:"Studio".into(),visible:HashSet::from(["work".into(),"remote-secret-id".into()]),
             default:"work".into(),show_tasks:true,task_list:Some("Production".into())};
-        let o=Options{theme:Theme::Oled,zone:"Europe/London".into(),first_day:6,
+        let o=Options{month_overview:true,theme:Theme::Oled,zone:"Europe/London".into(),first_day:6,
             hidden:HashSet::from(["personal".into(),"remote-private-calendar".into()]),
             reminder_calendars:HashSet::from(["remote-appointment-alerts".into()]),
             close:CloseMode::Tray,mode:Mode::WorkWeek,sets:vec![set],sync:true,metered:true,reminders:true,..Default::default()};
@@ -208,6 +211,7 @@ mod tests{
             assert_eq!(*library.doc,doc);
             assert_eq!(Library::load(&folder.profile,Document::default).unwrap(),library.doc);
             assert_eq!(current.theme,if full{Theme::Oled}else{Theme::Paper});
+            assert_eq!(current.month_overview,full);
             assert_eq!(current.close,CloseMode::Ask);
             assert_eq!(current.reminder_calendars,HashSet::from(["remote-allowed".into()]));
             assert!(!current.sync&&!current.metered&&!current.reminders);

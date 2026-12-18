@@ -169,7 +169,10 @@ fn toolbar(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
             .content(row(9.,(strong(&title,if wide{17.}else{14.},p.ink),glyph("\u{e70d}",11.,p.ink))))
             .on_click(ctx.message(Msg::Page(Page::Jump))).into()
     ];
-    if main_width(app)>1040.&&title.len()<22{
+    if app.mode==Mode::Month{
+        let (label,icon)=if app.options.month_overview{("Show appointment titles","\u{e8fd}")}else{("Show month overview","\u{e80a}")};
+        left.push(symbol(ctx,label,icon,Msg::MonthOverview(!app.options.month_overview),p).tooltip(label));
+    }else if main_width(app)>1040.&&title.len()<22{
         let name=app.display.name().rsplit('/').next().unwrap_or("UTC").replace('_'," ");
         left.push(subtle(ctx,&name,Msg::Page(Page::Settings)).max_width(140.).into());
     }
@@ -254,20 +257,70 @@ fn agenda(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     });
     ScrollViewer::new().content(list.margin(pad(26.,10.))).into()
 }
+fn overview_day(app:&Daymark,ctx:Ctx<'_>,p:Palette,day:Date,info:&model::MonthDay)->View{
+    let selected=day==app.date;
+    let today=day==app.now.date_naive();
+    let muted=day.month()!=app.date.month();
+    let count=info.count;
+    let label_count=match count{
+        0=>"No appointments".to_owned(),1=>"1 appointment".to_owned(),_=>format!("{count} appointments")
+    };
+    let name=format!("{}{}{} · {label_count}",day.format("%A, %B %-d, %Y"),
+        if today{", today"}else{""},if selected{", selected"}else{""});
+    let small=app.size.height<635.||main_width(app)<805.;
+    let mut bars=Vec::<View>::new();
+    for &id in &info.calendars{
+        let color=app.color(&app.projected[id].calendar_id);
+        bars.push(Border::new().background(color).corner_radius(2.).height(4.)
+            .width(if small{11.}else{16.}).into());
+    }
+    let ink=if today{p.on_main}else if muted{p.subtle}else{p.ink};
+    let number=Border::new().min_width(27.).height(26.).corner_radius(7.).padding(pad(3.,0.))
+        .background(if today{p.main}else{Color::transparent()})
+        .content(strong(day.day().to_string(),if small{14.}else{16.},ink)
+            .text_alignment(TextAlignment::Center).vertical_alignment(V::Center));
+    let mut line:Vec<View>=vec![number.into()];
+    if count>0{
+        let summary=if count>999{"999+".into()}else{count.to_string()};
+        line.push(label(summary,12.,p.subtle).grid_column(1).horizontal_alignment(H::Right)
+            .vertical_alignment(V::Center).margin(pad(4.,0.)).into());
+    }
+    let header=Grid::new().columns([L::Auto,L::STAR]).children(line);
+    let mut parts:Vec<View>=vec![header.into()];
+    if count>0{
+        parts.push(row(3.,bars).horizontal_alignment(H::Left).margin(pad(4.,0.)).into());
+    }
+    let surface=column(if small{2.}else{8.},parts);
+    let button=Button::new().style(ButtonStyle::Subtle)
+        .automation_name(&name).automation_help_text("Open this date’s schedule")
+        .horizontal_alignment(H::Stretch).vertical_alignment(V::Stretch)
+        .horizontal_content_alignment(H::Stretch).vertical_content_alignment(V::Center)
+        .min_width(0.).min_height(0.).padding(if small{pad(3.,1.)}else{pad(8.,3.)})
+        .content(surface).on_click(ctx.message(Msg::ScheduleDay(day)));
+    let fill=if selected{p.tint}else if muted{blend(p.paper,p.margin,0.45)}else{p.paper};
+    Border::new().background(fill).border_brush(if selected{p.main}else{p.line})
+        .border_thickness(if selected{1.5}else{1.}).corner_radius(7.).margin(pad(2.,2.))
+        .content(button).tooltip(name)
+}
+
 fn month(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     let (first,_)=app.range();
     let mut cells:Vec<View>=vec![];
-    let h=((app.size.height-188.)/6.).max(60.);
-    let capacity=(((h-32.)/22.).floor() as usize).clamp(1,6);
+    let h=((app.size.height-188.)/6.).max(50.);
+    let capacity=(((h-32.)/22.).floor() as usize).clamp(1,model::MONTH_TITLES);
     for i in 0..7{
         let name=(first+Span::days(i)).format("%a").to_string();
         cells.push(strong(name,13.,p.subtle).text_alignment(TextAlignment::Center).grid_column(i as i32).padding(7.).into());
     }
-    for i in 0..42_i64{
-        let day=first+Span::days(i);
+    for (i,info) in model::month_days(&app.projected,first).iter().enumerate(){
+        let day=first+Span::days(i as i64);
+        if app.options.month_overview{
+            cells.push(Border::new().grid_column(i as i32%7).grid_row(1+i as i32/7)
+                .content(overview_day(app,ctx,p,day,info)).into());
+            continue
+        }
         let selected=day==app.date;
-        let ids=indices(app,day);
-        let count=ids.len();
+        let count=info.count;
         let shown=if count>capacity{capacity-1}else{count};
         let mut items=vec![];
         let highlight=day==app.now.date_naive();
@@ -275,7 +328,7 @@ fn month(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
         items.push(Button::new().style(ButtonStyle::Subtle).height(26.).min_height(0.).padding(0.)
             .automation_name(day.format("%A, %B %-d").to_string()).horizontal_alignment(H::Stretch)
             .content(strong(day.day().to_string(),14.,color)).on_click(ctx.message(Msg::Select(day,selected))).into());
-        for id in ids.into_iter().take(shown){
+        for &id in info.titles.iter().take(shown){
             let e=&app.projected[id];let c=app.color(&e.calendar_id);
             let fill=blend(p.paper,c,if p.dark{0.29}else{0.24});
             let text=if e.all_day{e.title.clone()}else{format!("{}  {}",app.clock(e.start.time()),e.title)};
@@ -286,7 +339,7 @@ fn month(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
                 .content(label(text,11.5,readable(p.ink,fill))).on_click(ctx.message(details(e,false)));
             items.push(Border::new().background(fill).corner_radius(4.).content(content).menu(EventMenu::new(ctx,e,false).view()));
         }
-        if count>shown{items.push(subtle(ctx,&format!("+{} more",count-shown),Msg::Select(day,true))
+        if count>shown{items.push(subtle(ctx,&format!("+{} more",count-shown),Msg::ScheduleDay(day))
             .min_height(0.).height(21.).padding(0.).into());}
         let border=Border::new().background(if selected{p.tint}else{p.paper}).border_brush(p.line)
             .border_thickness(Thickness::new(1.,1.,0.,0.)).padding(pad(3.,1.))

@@ -10,6 +10,8 @@ pub type Check<T> = Result<T,&'static str>;
 pub const BACKUP_LIMIT:usize=20_000_000;
 pub const COLORS:[&str;5]=["Blue","Teal","Violet","Orange","Rose"];
 mod range;
+mod month;
+pub use month::{month_days,MonthDay,MONTH_CELLS,MONTH_TITLES};
 pub(crate) use range::occurrence;
 pub use range::{DaySlot, layout, local_time, project, visible};
 fn one()->i32{1}

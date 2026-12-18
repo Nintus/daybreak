@@ -36,7 +36,7 @@ pub fn fixture(anchor:Date)->Check<Document>{
 }
 
 #[derive(Clone,Copy)]
-pub enum Step{Start,Turn,Committed,Settled,Hide,Hidden,Stop,Profile(usize,bool),Paging(bool)}
+pub enum Step{Start,Turn,Committed,Settled,Hide,Hidden,Stop,Profile(usize,bool),Paging(bool),Inactive(usize,bool),Unhide(usize)}
 pub(super) struct Run{
     start:Stopwatch,
     turn:Stopwatch,
@@ -97,6 +97,7 @@ impl Run{
         self.idle_cpu=usage()?.2;
         self.idle_thread=thread_usage()?;
         self.idle_renders=app.renders.get();
+        crate::tray::begin_sample();
         self.turn=Stopwatch::now();
         Ok(())
     }
@@ -105,7 +106,7 @@ impl Run{
         let (private,working,cpu)=usage()?;
         let cpu_ms=(cpu-self.idle_cpu)as f64/10_000.;
         let ui_ms=(thread_usage()?-self.idle_thread)as f64/10_000.;
-        Ok(json!({"duration_ms":ms,"ui_cpu_ms":ui_ms,"view_builds":app.renders.get()-self.idle_renders,"cpu_ms":cpu_ms,"one_core_percent":(cpu_ms*10_000./ms).round()/100.,
+        Ok(json!({"window":crate::tray::end_sample(),"duration_ms":ms,"ui_cpu_ms":ui_ms,"view_builds":app.renders.get()-self.idle_renders,"cpu_ms":cpu_ms,"one_core_percent":(cpu_ms*10_000./ms).round()/100.,
             "private_mib":mib(private),"working_set_mib":mib(working)}))
     }
     fn step(&mut self,app:&mut Daymark,ctx:&ComponentContext<Daymark>,step:Step)->Check<Option<(u64,Step)>>{
@@ -115,8 +116,40 @@ impl Run{
                     return Err("Unexpected benchmark fixture.")
                 }
                 self.startup=elapsed(self.start);
+                if std::env::args().any(|a|a=="--profile-window"){return Ok(Some((3000,Step::Inactive(0,false))))}
                 if std::env::args().any(|a|a=="--profile-idle"){return Ok(Some((3200,Step::Profile(0,false))))}
                 Ok(Some((480,Step::Turn)))
+            }
+            Step::Unhide(i)=>{
+                if !crate::tray::show_inactive(){return Err("Could not show the sample calendar.")}
+                Ok(Some((2300,Step::Inactive(i,false))))
+            }
+            Step::Inactive(i,measure)=>{
+                if !measure{
+                    self.begin_idle(app)?;
+                    return Ok(Some((9_000,Step::Inactive(i,true))))
+                }
+                let reading=self.idle(app)?;
+                println!("{}",json!({"mode":app.mode,"stage":i,"month_overview":app.options.month_overview,"reading":reading}));
+                match i{
+                    0=>{
+                        app.update(Message::Mode(Mode::Week),ctx);
+                        Ok(Some((2200,Step::Inactive(1,false))))
+                    }
+                    1=>{
+                        if !crate::tray::hide(){return Err("Tray icon unavailable.")}
+                        Ok(Some((1400,Step::Unhide(2))))
+                    }
+                    2=>{
+                        app.update(Message::Mode(Mode::Month),ctx);
+                        Ok(Some((2200,Step::Inactive(3,false))))
+                    }
+                    _=>{
+                        std::fs::write(app.profile.root.join("completed"),b"OK").map_err(|_|"Could not finish.")?;
+                        app.quit_after_check(ctx);
+                        Ok(None)
+                    }
+                }
             }
             Step::Profile(i,measure)=>{
                 if !measure{
@@ -198,7 +231,7 @@ impl Run{
                 let hidden=self.idle(app)?;
                 println!("{}",json!({
                     "version":env!("CARGO_PKG_VERSION"),"events":app.library.doc.events.len(),
-                    "reduced_motion":self.reduced,"first_window_callback_ms":self.startup,"views":self.readings,
+                    "month_overview":app.options.month_overview,"reduced_motion":self.reduced,"first_window_callback_ms":self.startup,"views":self.readings,
                     "visible":self.visible, "tray":hidden
                 }));
                 std::fs::write(app.profile.root.join("completed"),b"OK").map_err(|_|"Invalid benchmark result.")?;

@@ -18,7 +18,7 @@ use windows_reactor::App;
 
 fn run()->Result<(),String>{
     let args:Vec<_>=std::env::args().skip(1).collect();
-    let measure=args.iter().any(|s|s=="--benchmark"||s=="--profile-idle"||s=="--profile-turns");
+    let measure=args.iter().any(|s|s=="--benchmark"||s=="--profile-idle"||s=="--profile-turns"||s=="--profile-window");
     let check=measure||args.iter().any(|s|s=="--smoke");
     let demo=check || args.iter().any(|s|s=="--test-calendar");
     let (profile,_lock)=if check{
@@ -40,7 +40,7 @@ fn run()->Result<(),String>{
 fn main() {
     if let Err(error)=run(){
         eprintln!("{error}");
-        if !std::env::args().any(|s|matches!(s.as_str(),"--smoke"|"--benchmark"|"--profile-idle"|"--profile-turns")){platform::report_error(&error);}
+        if !std::env::args().any(|s|matches!(s.as_str(),"--smoke"|"--benchmark"|"--profile-idle"|"--profile-turns"|"--profile-window")){platform::report_error(&error);}
         std::process::exit(1);
     }
 }
