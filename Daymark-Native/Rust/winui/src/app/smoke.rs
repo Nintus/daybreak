@@ -203,12 +203,46 @@ impl Daymark{
                 if saved!=self.activity.preview{return Err("The diagnostic report changed after review.")}
                 Message::Page(Page::Calendar)
             }
-            43=>Message::Close,
+            43=>Message::DraftRange(selection::Interval{day:self.date,start:1125,end:1200}),
             44=>{
+                if self.page!=Page::Edit||self.draft.start_at!="18:45"||self.draft.end_at!="20:00"||self.library.doc.events.len()!=12{
+                    return Err("Dragging a new time range must open a draft without saving.")
+                }
+                Message::Set(Field::Title,"Weekly drawing".into())
+            }
+            45=>Message::Set(Field::Repeat,"2".into()),
+            46=>Message::Set(Field::Count,"3".into()),
+            47=>Message::SaveEvent,
+            48=>{
+                let event=self.projected.iter().find(|e|e.title=="Weekly drawing").ok_or("Missing first occurrence.")?;
+                if event.series_id.is_none(){return Err("The reviewed series did not repeat.")}
+                Message::DropAt(Target{id:event.id,original:event.start,start:event.start+Span::days(1),handle:Handle::Move})
+            }
+            49=>{
+                if self.library.doc.events.len()!=14||self.events.iter().filter(|e|e.title=="Weekly drawing").count()!=1{
+                    return Err("Moving an occurrence should create exactly one exception.")
+                }
+                Message::Step(1)
+            }
+            50=>{
+                let event=self.projected.iter().find(|e|e.title=="Weekly drawing").ok_or("Moving the first instance lost the second one.")?;
+                if event.start.date()!=self.date-Span::days(1){return Err("Moving an occurrence changed the entire series.")}
+                Message::Step(-1)
+            }
+            51=>Message::Undo(false),
+            52=>{
+                if self.library.doc.events.len()!=13{return Err("Undo left the occurrence override behind.")}
+                Message::Undo(false)
+            }
+            53=>{
+                if self.library.doc.events.len()!=12{return Err("Undo did not remove the new series.")}
+                Message::Close
+            }
+            54=>{
                 if self.prompt!=Some(Prompt::Choose){return Err("Closing should ask first.")}
                 Message::Answer(ContentDialogResult::Primary)
             }
-            45=>{
+            55=>{
                 if !tray::hidden()||self.profile.get::<Options>("windows.json")?.close!=CloseMode::Tray{return Err("Tray choice was not remembered.")}
                 let start=(Utc::now()+Span::minutes(4)).naive_utc();
                 let mut appointment=Event::new("Local reminder check",start,start+Span::minutes(45),"personal");
@@ -219,7 +253,7 @@ impl Daymark{
                 if self.due.len()!=1||self.check_alerts!=1{return Err("Hidden reminder did not dispatch exactly once.")}
                 Message::Dismiss(self.due[0].0.clone(),5)
             }
-            46=>{
+            56=>{
                 if !self.due.is_empty()||self.next_reminder.is_none()||!tray::hidden(){return Err("Hidden snooze was not scheduled.")}
                 tray::show();Message::Page(Page::Calendar)
             }

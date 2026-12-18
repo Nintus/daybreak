@@ -320,6 +320,30 @@ fn touch(app:&Daymark,ctx:Ctx<'_>,e:&Event,geometry:Geometry,kind:Handle)->Borde
         }))
         .on_pointer_canceled(ctx.callback(move|()|{cancel.stop();Msg::Preview(None)}))
 }
+fn empty_day(app:&Daymark,ctx:Ctx<'_>,day:Date,geometry:Geometry)->View{
+    let begin=app.selection.clone();
+    let motion=begin.clone();
+    let finish=begin.clone();
+    let cancel=begin.clone();
+    let double=begin.clone();
+    let send=ctx.sender();
+    let end=ctx.sender();
+    Border::new().background(Color::transparent())
+        .capture_pointer_on_press(true)
+        .on_pointer_pressed(RoutedCallback::new(move|point|begin.begin(point,day,geometry.hour)))
+        .on_pointer_moved(RoutedCallback::new(move|point:PointerEventInfo|{
+            if !point.is_left_button_pressed{return false}
+            if let Some(msg)=motion.change(point,geometry,false){let _=send.send(msg);}
+            true
+        }))
+        .on_pointer_released(RoutedCallback::new(move|point:PointerEventInfo|{
+            if let Some(msg)=finish.change(point,geometry,true){let _=end.send(msg);return true}
+            false
+        }))
+        .on_pointer_canceled(ctx.callback(move|()|{cancel.stop();Msg::RangePreview(None)}))
+        .on_double_tapped(ctx.callback(move|()|double.double_click(day))).into()
+}
+
 fn timeline(app:&Daymark,ctx:&mut ViewContext<Daymark>,p:Palette)->View{
     let (first,days)=app.range();
     let mut headings=vec![];let mut columns=vec![];
@@ -343,6 +367,7 @@ fn timeline(app:&Daymark,ctx:&mut ViewContext<Daymark>,p:Palette)->View{
     let sidebar=left_width(app);
     let geometry=Geometry{left:sidebar+gutter,right:app.size.width,width:((app.size.width-sidebar-gutter)/days as f64).max(1.),
         top:140.,bottom:app.size.height,hour};
+    let mut backgrounds:Vec<View>=vec![];
     let mut hours:Vec<View>=vec![];
     let mut last_date=None;
     for h in 0..24{
@@ -412,14 +437,9 @@ fn timeline(app:&Daymark,ctx:&mut ViewContext<Daymark>,p:Palette)->View{
         }
         let paper=if selected{blend(p.paper,p.main,if app.options.theme==Theme::Oled{0.035}else{0.055})}else{p.paper};
         let mut blocks=vec![];
-        let lines=(0..48).map(|slot|{
-            let mut line=Border::new().height(hour/2.).background(Color::transparent()).border_brush(p.line)
-                .border_thickness(Thickness::new(1.,if slot%2==0{1.}else{0.},0.,0.));
-            line=line.on_pointer_pressed(ctx.callback(move|_evt:PointerEventInfo|Msg::Select(day, false)))
-                .on_double_tapped(ctx.message(Msg::New(day,slot*30)));
-            View::from(line)
-        }).collect::<Vec<_>>();
-        blocks.push(column(0.,lines).into());
+        blocks.push(Border::new().border_brush(p.line).border_thickness(Thickness::new(1.,0.,0.,0.))
+            .is_hit_test_visible(false).into());
+        blocks.push(empty_day(app,ctx,day,geometry));
         if let Ok(slots)=model::layout(&app.projected,day){
             // Cap native controls on adversarial calendars, preserving an
             // explicit route to the day's appointments through Agenda.
@@ -466,6 +486,19 @@ fn timeline(app:&Daymark,ctx:&mut ViewContext<Daymark>,p:Palette)->View{
             }
             if slots.len()>250{blocks.push(subtle(ctx,&format!("{} more",slots.len()-250),Msg::Mode(Mode::Agenda)).vertical_alignment(V::Top).into())}
         }
+        if let Some(interval)=app.selecting.filter(|slot|slot.day==day){
+            let stamp=|minute:u32|app.clock(NaiveTime::from_hms_opt(minute/60%24,minute%60,0).unwrap());
+            let text=format!("{} – {}",stamp(interval.start),stamp(interval.end));
+            let top=f64::from(interval.start)*hour/60.;
+            let height=f64::from(interval.end-interval.start)*hour/60.;
+            let fill=Color::argb(57,p.main.r,p.main.g,p.main.b);
+            blocks.push(Border::new().is_hit_test_visible(false).vertical_alignment(V::Top)
+                .margin(Thickness::new(2.,top,2.,0.)).height(height)
+                .background(fill).border_brush(p.main).border_thickness(1.5).corner_radius(5.).into());
+            blocks.push(Border::new().is_hit_test_visible(false).vertical_alignment(V::Top)
+                .margin(Thickness::new(2.,(top-23.).max(0.),2.,0.)).background(p.main).corner_radius(4.)
+                .padding(pad(5.,2.)).content(strong(text,12.,p.on_main)).into());
+        }
         if let Some(target)=app.preview&&target.handle!=Handle::AllDay&&target.start.date()==day{
             let y=(target.start.hour()as f64+target.start.minute()as f64/60.)*hour;
             let mut text=app.clock(target.start.time());
@@ -482,10 +515,19 @@ fn timeline(app:&Daymark,ctx:&mut ViewContext<Daymark>,p:Palette)->View{
                 ));
             blocks.push(line.into());
         }
-        columns.push(Grid::new().background(paper).grid_column(col).height(hour*24.).children(blocks).into());
+        backgrounds.push(Border::new().background(paper).grid_column(col).is_hit_test_visible(false).into());
+        columns.push(Grid::new().grid_column(col).height(hour*24.).children(blocks).into());
     }
     let lengths=||std::iter::once(L::Pixel(gutter)).chain(std::iter::repeat_n(L::STAR,days as usize));
-    let grid=Grid::new().columns(lengths()).children(columns);
+    // Draw each horizontal rule once across every day, between the day
+    // backgrounds and the event controls.
+    for h in 0..24{
+        backgrounds.push(Border::new().background(p.line).height(1.).is_hit_test_visible(false)
+            .vertical_alignment(V::Top).margin(Thickness::new(0.,f64::from(h)*hour,0.,0.))
+            .grid_column(1).grid_column_span(days as i32).into());
+    }
+    backgrounds.extend(columns);
+    let grid=Grid::new().columns(lengths()).children(backgrounds);
     let view=ScrollView::new().element_ref(&app.timeline).grid_row(2).content_orientation(ScrollingContentOrientation::Vertical).content(grid);
     let all_day=if has_all_day{all_day}else{vec![]};
     Grid::new().rows([L::Auto,L::Auto,L::STAR]).children((

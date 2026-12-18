@@ -156,9 +156,9 @@ impl Daymark{
         if self.options.hidden.contains(&calendar_id){self.info("Saved to a hidden calendar. Use the sidebar to display it.")}
         self.check_reminders();Ok(())
     }
-    fn new_event(&mut self,date:Date,minute:u32){
+    pub(super) fn new_draft(&mut self,date:Date,minute:u32,duration:i64){
         self.block=None;
-        self.draft=Draft::new(date,minute,self.options.duration,self.display,&self.default_calendar());
+        self.draft=Draft::new(date,minute,duration,self.display,&self.default_calendar());
         self.draft.reminder=self.options.default_reminder.map(|n|n.to_string()).unwrap_or_default();
         self.navigate(Page::Edit);
     }
@@ -244,7 +244,7 @@ impl Daymark{
             Yes=>self.confirmed()?,
             Undo(redo)=>{if self.library.history(redo,&mut self.options)?{self.after_layout();}else{self.navigate(crate::app::Page::Calendar);}self.committed(if redo{"Change reapplied."}else{"Change undone."});}
             Edit(scope)=>self.edit(scope)?,
-            New(date,minute)=>self.new_event(date,minute),
+            New(date,minute)=>self.new_draft(date,minute,self.options.duration),
             Set(field,value)=>self.draft.set(field,value),
             SaveEvent=>self.save_draft(false)?,
             Quick(s)=>self.quick=s,

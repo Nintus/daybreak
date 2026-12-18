@@ -37,7 +37,7 @@ impl Daymark{
         }
     }
     pub(super) fn guard_navigation(&mut self,message:&Message)->bool{
-        if !matches!(message,Message::Page(_)|Message::New(..)|Message::Show(..)|Message::Select(..)|Message::ScheduleDay(_)|Message::Mode(_)|Message::Search(_)|Message::Plan(planning::Request::Find(_)|planning::Request::Block(_))){return false}
+        if !matches!(message,Message::Page(_)|Message::New(..)|Message::DraftRange(_)|Message::Show(..)|Message::Select(..)|Message::ScheduleDay(_)|Message::Mode(_)|Message::Search(_)|Message::Plan(planning::Request::Find(_)|planning::Request::Block(_))){return false}
         if self.prompt.is_some(){return true}
         if self.page==Page::Confirm&&matches!(message,Message::Page(page) if *page==self.previous){return false}
         if self.changed(){

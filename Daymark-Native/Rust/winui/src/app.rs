@@ -18,6 +18,7 @@ mod closing;
 mod benchmark;
 mod smoke;
 mod movement;
+pub mod selection;
 pub mod migration;
 pub use movement::{Drag,Geometry,Target,Handle,EventKey,EventAction};
 pub use closing::{CloseMode,Prompt};
@@ -72,6 +73,7 @@ pub enum Confirm {
 #[derive(Clone)]
 pub enum Message{
     IncludePreferences(bool),Start(Page),RetryFile,LastGood,Tick,Resize(WindowSize),Place(WindowPlacement),SavePlace,TimelineReady,Scroll(u8),Scrolled(u8,bool),Scheme(ColorScheme),Page(Page),Close,Quit,Hooked(bool),Answer(ContentDialogResult),CloseSetting(CloseMode),Restored(bool),Smoke(usize),Benchmark(benchmark::Step),FocusSearch,
+    RangePreview(Option<selection::Interval>),DraftRange(selection::Interval),
     Preview(Option<Target>),Pick(Target),DropAt(Target),Move,MoveDate(String),MoveClock(String),MoveLate(bool),Offset(i64),ApplyMove,
     Mode(Mode),OpenMonth(Date),FirstDay(u8),Days(u8),Secondary(String),Today,Step(i32),Select(Date,bool),ScheduleDay(Date),New(Date,u32),Show(EventKey,EventAction),Theme(Theme),Custom(u32),Dark(bool),ToggleSidebar,CloseSidebar,
     Plan(planning::Request),DefaultReminder(Option<i32>),Filter(filters::Filter),ToggleCalendar(String,bool),Search(String),Zone(String),ApplyZone,Jump(String),Go,
@@ -105,6 +107,7 @@ pub struct Daymark{
     pub display:Tz,pub date:Date,pub now:Instant<Tz>,pub mode:Mode,pub page:Page,pub previous:Page,
     pub scheme:ColorScheme,pub size:WindowSize,pub notice:String,pub failed:bool,
     pub owners:HashMap<String,Uuid>,pub calendars:Vec<Calendar>,pub events:Vec<Event>,pub projected:Vec<Event>,pub results:Vec<Event>,pub query:String,
+    pub selection:selection::SelectionDrag,pub selecting:Option<selection::Interval>,
     pub drag:Drag,pub preview:Option<Target>,pub move_date:String,pub move_clock:String,pub move_late:bool,
     pub baseline:Option<Draft>,pub pending:Option<Box<Message>>,
     pub current:Option<Event>,pub draft:Draft,pub task:Task,pub task_date:String,pub block:Option<Uuid>,
@@ -159,6 +162,7 @@ impl Component for Daymark {
             mode:options.mode,page,previous:Page::Calendar,
             scheme:ColorScheme::Light,size:WindowSize{width:1320.,height:836.},
             notice:warning.into(),failed:!warning.is_empty(),owners:HashMap::new(),calendars:vec![],events:vec![],projected:vec![],results:vec![],query:String::new(),
+            selection:Default::default(),selecting:None,
             drag:Drag::default(),preview:None,move_date:String::new(),move_clock:String::new(),move_late:false,
             baseline:None,pending:None,current:None,draft:Draft::default(),task:Task::default(),task_date:String::new(),block:None,
             calendar_edit:Calendar::default(),set_name:String::new(),quick:String::new(),zone_input:options.zone.clone(),secondary_input:options.second_zone.clone(),jump:date.to_string(),
@@ -259,6 +263,8 @@ impl Component for Daymark {
                 Ok(())
             }
             Select(day,open)=>{if open{self.mode=crate::app::Mode::Day;}self.show_date(day);Ok(())}
+            RangePreview(value)=>{self.selecting=value;Ok(())}
+            DraftRange(range)=>{self.selecting=None;self.draft_range(range)}
             Preview(_)|Pick(_)|DropAt(_)|Move|MoveDate(_)|MoveClock(_)|MoveLate(_)|Offset(_)|ApplyMove=>self.movement(message),
             Mode(m)=>{
                 self.mode=m;self.options.mode=m;
@@ -328,6 +334,7 @@ impl Daymark{
     fn preferences(&self)->Check<()>{self.profile.put("windows.json",&self.options)}
     fn navigate(&mut self,page:Page){
         self.drawer=false;
+        self.selection.stop();self.selecting=None;
         if page!=Page::Migration{self.transfer.discard();}
         if page!=Page::Confirm{self.confirm=None;}
         if page!=Page::Edit{self.baseline=None;}
