@@ -19,13 +19,52 @@ fn token_file(id:Uuid)->String{format!("{id}.key")}
 fn failure_file(id:Uuid)->String{format!("{id}.retry")}
 fn cache_file(id:Uuid)->String{format!("{id}.calendar")}
 fn app_file(p:Provider)->&'static str{match p{Provider::Google=>"google.client",Provider::Microsoft=>"microsoft.client"}}
-pub fn registered(profile:&Profile,p:Provider)->bool{
-    profile.vault().join(app_file(p)).is_file()
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SetupStatus{Missing,Ready,Unreadable}
+impl SetupStatus{
+    pub fn ready(self)->bool{self==Self::Ready}
+    pub fn label(self)->&'static str{
+        match self{Self::Missing=>"Setup needed",Self::Ready=>"Ready to sign in",Self::Unreadable=>"Registration needs repair"}
+    }
+}
+
+// Only the result is retained by the UI. Decrypt once at launch or after a
+// deliberate change, never on every text, pointer or window update.
+pub struct Registrations{
+    google:SetupStatus,
+    microsoft:SetupStatus,
+}
+impl Registrations{
+    pub fn load(profile:&Profile)->Self{
+        Self{google:status(profile,Provider::Google),microsoft:status(profile,Provider::Microsoft)}
+    }
+    pub fn get(&self,p:Provider)->SetupStatus{
+        match p{Provider::Google=>self.google,Provider::Microsoft=>self.microsoft}
+    }
+}
+fn read_registration(profile:&Profile,p:Provider)->Result<Registration>{
+    if profile.demo{return Err(Problem::Unsupported)}
+    let client:Registration=profile.load_private(app_file(p)).map_err(|_|Problem::Registration)?;
+    client.check(p)?;
+    Ok(client)
+}
+fn status(profile:&Profile,p:Provider)->SetupStatus{
+    if profile.demo{return SetupStatus::Missing}
+    match profile.vault().join(app_file(p)).try_exists(){
+        Ok(false)=>SetupStatus::Missing,
+        Ok(true) if read_registration(profile,p).is_ok()=>SetupStatus::Ready,
+        _=>SetupStatus::Unreadable,
+    }
 }
 pub fn configure(profile:&Profile,p:Provider,registration:&Registration)->Result<()>{
     if profile.demo{return Err(Problem::Unsupported)}
     registration.check(p)?;
-    profile.save_private(app_file(p),registration)
+    profile.save_private(app_file(p),registration)?;
+    let reopened=read_registration(profile,p).map_err(|_|Problem::Storage)?;
+    if reopened.client_id!=registration.client_id||reopened.client_secret!=registration.client_secret{
+        return Err(Problem::Storage)
+    }
+    Ok(())
 }
 pub fn clear_registration(profile:&Profile,p:Provider)->Result<()>{
     profile.remove_private(app_file(p))
@@ -108,21 +147,29 @@ pub fn run(profile:&Profile,action:Action,stop:Arc<AtomicBool>,report:impl Fn(St
         let sample=Sample::new(moved,stop);
         return download(profile,&sample,SAMPLE,action,None,report)
     }
-    let transport=Web::new(stop.clone())?;
+    let transport=Web::new(stop)?;
+    authorized(profile,action,&transport,platform::browser,report)
+}
+
+// Keep authentication, key rotation and the final snapshot on one code path.
+// Tests provide an in-memory transport and a synthetic browser callback.
+fn authorized(profile:&Profile,action:Action,transport:&impl Transport,
+    open:impl FnOnce(&str)->Result<()>,report:impl Fn(String))->Result<Outcome>{
+    if profile.demo{return Err(Problem::Unsupported)}
+    transport.check()?;
     let provider=action.provider();
-    let client:Registration=profile.load_private(app_file(provider)).map_err(|_|Problem::Registration)?;
-    client.check(provider)?;
+    let client=read_registration(profile,provider)?;
     let interactive=matches!(action,Action::Connect(_)|Action::SignIn(..)|Action::Reconnect(_));
     let grant=match &action{
-        Action::Connect(_)=>oauth::connect(&transport,provider,&client,platform::browser)?,
-        Action::SignIn(_,hint,_)=>oauth::connect_with_hint(&transport,provider,&client,Some(hint),platform::browser)?,
-        Action::Reconnect(account)=>oauth::connect_with_hint(&transport,provider,&client,account.primary().and_then(|s|s.owner.as_deref()),platform::browser)?,
+        Action::Connect(_)=>oauth::connect(transport,provider,&client,open)?,
+        Action::SignIn(_,hint,_)=>oauth::connect_with_hint(transport,provider,&client,Some(hint),open)?,
+        Action::Reconnect(account)=>oauth::connect_with_hint(transport,provider,&client,account.primary().and_then(|s|s.owner.as_deref()),open)?,
         Action::Refresh(a,_)|Action::Discover(a)=>{
             let id=a.id;
             let key=token_file(id);
             let token:Token=profile.load_private(&key).map_err(|_|Problem::SignIn)?;
             if token.client!=client.client_id{return Err(Problem::SignIn)}
-            let grant=oauth::refresh(&transport,provider,&client,&token.value)?;
+            let grant=oauth::refresh(transport,provider,&client,&token.value)?;
             // A rotated refresh token must survive a cancelled or failed event download.
             if token.value!=*grant.refresh{
                 profile.save_private(&key,&Token{client:client.client_id.clone(),value:grant.refresh.to_string()})?;
@@ -131,7 +178,8 @@ pub fn run(profile:&Profile,action:Action,stop:Arc<AtomicBool>,report:impl Fn(St
         }
     };
     let key=interactive.then(||Token{client:client.client_id.clone(),value:grant.refresh.to_string()});
-    download(profile,&transport,&grant.access,action,key,report)
+    transport.check()?;
+    download(profile,transport,&grant.access,action,key,report)
 }
 
 fn download(profile:&Profile,transport:&impl Transport,bearer:&str,action:Action,key:Option<Token>,report:impl Fn(String))->Result<Outcome>{
@@ -152,6 +200,9 @@ fn download(profile:&Profile,transport:&impl Transport,bearer:&str,action:Action
     // credential and let the user choose how to replace the download.
     let mut review=None;
     let check_owner=|sources:&[Source]|match &action{
+        // Do not create an empty, unidentifiable "connected" account. The
+        // primary calendar is also our identity check for future reconnects.
+        Action::SignIn(..)|Action::Connect(_) if !sources.iter().any(|c|c.primary)=>Err(Problem::Response),
         Action::Reconnect(old) if !old.same_owner(provider,sources)=>Err(Problem::WrongAccount),
         Action::Refresh(old,_) if old.primary().is_some()&&!old.same_owner(provider,sources)=>Err(Problem::WrongAccount),
         Action::SignIn(_,_,previous) if previous.iter().any(|a|a.same_owner(provider,sources))=>Err(Problem::Duplicate),
@@ -180,6 +231,7 @@ fn download(profile:&Profile,transport:&impl Transport,bearer:&str,action:Action
     transport.check()?;
     account.refreshed=Utc::now();
     report("Saving the completed download…".into());
+    transport.check()?;
     commit(profile,account,key).map(|a|Outcome::Synced(a,changes))
 }
 fn commit(profile:&Profile,account:Account,token:Option<Token>)->Result<Arc<Account>>{

@@ -436,3 +436,60 @@ fn device_changes_match_stable_ids_instead_of_event_order() {
     updated.id = Uuid::new_v4();
     assert_eq!(Changes::between(Some(&old), &updated).added, updated.events.len());
 }
+#[test]
+fn granted_scopes_must_include_the_requested_read_only_calendar_access() {
+    for provider in [Provider::Google,Provider::Microsoft]{
+        let client=match provider{
+            Provider::Google=>Registration{client_id:"trial.apps.googleusercontent.com".into(),client_secret:"example".into()},
+            Provider::Microsoft=>Registration{client_id:Uuid::new_v4().to_string(),client_secret:String::new()},
+        };
+        let allowed=match provider{
+            Provider::Google=>"https://www.googleapis.com/auth/calendar.readonly",
+            Provider::Microsoft=>"Calendars.Read",
+        };
+        let additional=match provider{
+            Provider::Google=>"https://www.googleapis.com/auth/calendar.events",
+            Provider::Microsoft=>"Calendars.ReadWrite",
+        };
+        let grant=|scope:Value|{
+            let script=Script::new(vec![json!({"token_type":"Bearer","access_token":"a","refresh_token":"b","scope":scope})]);
+            oauth::refresh(&script,provider,&client,"previous")
+        };
+        assert!(grant(json!(allowed)).is_ok());
+        assert!(grant(json!(format!("openid profile {allowed}"))).is_ok());
+        if provider==Provider::Microsoft{
+            assert!(grant(json!("https://graph.microsoft.com/Calendars.Read User.Read offline_access")).is_ok());
+        }
+        for denied in ["","offline_access","calendar.readonly","Calendars.ReadWrite",
+            &format!("{allowed} {additional}"),"https://example.test/Calendars.Read"]{
+            assert!(matches!(grant(json!(denied)),Err(Problem::Permission)));
+        }
+        assert!(matches!(grant(Value::Null),Err(Problem::Response)));
+        assert!(matches!(grant(json!([allowed])),Err(Problem::Response)));
+        for (status,code,expected) in [(401,"invalid_client",Problem::Registration),(400,"access_denied",Problem::Permission),
+            (400,"invalid_grant",Problem::SignIn),(400,"temporarily_unavailable",Problem::Service(503))]{
+            let script=Script::new(vec![]);
+            script.replies.borrow_mut().push_back(response(status,json!({"error":code,"error_description":"never show this"})));
+            assert_eq!(oauth::refresh(&script,provider,&client,"previous").err(),Some(expected));
+        }
+    }
+}
+
+#[test]
+fn a_registration_change_cannot_erase_a_provider_pause() {
+    let now=Utc::now();
+    let until=now+chrono::Duration::minutes(20);
+    let busy=Failure::after(None,Problem::Busy(Duration::from_secs(1200)),now);
+    let reconnect=Failure::after(Some(&busy),Problem::SignIn,now+chrono::Duration::minutes(1));
+    assert_eq!(reconnect.blocked_until(now),Some(until));
+    assert_eq!(reconnect.automatic,None);
+    let repaired=reconnect.after_repair(now+chrono::Duration::minutes(5)).unwrap();
+    assert_eq!(repaired.automatic,Some(until));
+    assert_eq!(repaired.limited_until,Some(until));
+    assert!(reconnect.after_repair(until).is_none());
+    assert_eq!(busy.after_repair(now),Some(busy.clone()));
+    let retry=Failure::after(Some(&reconnect),Problem::Network,now+chrono::Duration::minutes(3));
+    assert_eq!(retry.automatic,Some(until));
+    let done=Failure::after(Some(&retry),Problem::SignIn,until);
+    assert!(done.limited_until.is_none());
+}

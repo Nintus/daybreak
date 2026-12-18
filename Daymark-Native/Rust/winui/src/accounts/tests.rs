@@ -18,6 +18,219 @@ impl Fixture{
         a
     }
 }
+#[test]
+fn setup_requires_a_readable_registration_for_the_correct_provider() {
+    let google = Registration {
+        client_id: "test.apps.googleusercontent.com".into(),
+        client_secret: "fictional".into(),
+    };
+    let microsoft = Registration {
+        client_id: Uuid::new_v4().to_string(),
+        client_secret: String::new(),
+    };
+    for (provider, valid, wrong) in [
+        (Provider::Google, &google, &microsoft),
+        (Provider::Microsoft, &microsoft, &google),
+    ] {
+        let test = Fixture::open(false);
+        let profile = &test.profile;
+        let state = || Registrations::load(profile).get(provider);
+        let file = app_file(provider);
+        assert_eq!(state(), SetupStatus::Missing);
+        configure(profile, provider, valid).unwrap();
+        assert_eq!(state(), SetupStatus::Ready);
+        assert_eq!(configure(profile, provider, wrong), Err(Problem::Registration));
+        assert_eq!(state(), SetupStatus::Ready);
+        profile.save_private(file, wrong).unwrap();
+        assert_eq!(state(), SetupStatus::Unreadable);
+        fs::write(profile.vault().join(file), b"damaged").unwrap();
+        assert_eq!(state(), SetupStatus::Unreadable);
+        configure(profile, provider, valid).unwrap();
+        assert_eq!(state(), SetupStatus::Ready);
+        let mut sample = profile.clone();
+        sample.demo = true;
+        assert_eq!(Registrations::load(&sample).get(provider), SetupStatus::Missing);
+        assert!(matches!(read_registration(&sample, provider), Err(Problem::Unsupported)));
+        clear_registration(profile, provider).unwrap();
+        assert_eq!(state(), SetupStatus::Missing);
+    }
+}
+
+#[test]
+fn sign_in_without_a_primary_calendar_never_saves_an_unidentified_account() {
+    struct NoPrimary;
+    impl Transport for NoPrimary {
+        fn send(&self, request: Request<'_>) -> Result<Response> {
+            let Request::Read { provider, url, .. } = request else { panic!() };
+            assert!(url.contains("calendarList?") || url.contains("/me/calendars?"));
+            let body = match provider {
+                Provider::Google => serde_json::json!({"items":[{"id":"shared","summary":"Shared"}]}),
+                Provider::Microsoft => serde_json::json!({"value":[{"id":"shared","name":"Shared","isDefaultCalendar":false}]}),
+            };
+            Ok(Response { status: 200, body: body.to_string().into_bytes().into(), retry_after: None })
+        }
+    }
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let test = Fixture::open(false);
+        for action in [Action::Connect(provider), Action::SignIn(provider, String::new(), vec![])] {
+            let token = Token { client: "example".into(), value: "fictional".into() };
+            let result = download(&test.profile, &NoPrimary, SAMPLE, action, Some(token), |_| {});
+            assert!(matches!(result, Err(Problem::Response)));
+            assert!(load(&test.profile).0.is_empty());
+            assert!(!test.profile.vault().try_exists().unwrap());
+        }
+    }
+}
+// The only socket is the real redirect listener on this PC. No browser,
+// network provider, personal account or persistent user profile is used.
+struct SignInFixture {
+    provider: Provider,
+    sample: Sample,
+    stage: Cell<usize>,
+    cancel: Arc<AtomicBool>,
+    reads: Cell<u32>,
+    batches: Cell<u32>,
+    next_key: Cell<u32>,
+}
+impl SignInFixture {
+    fn new(provider:Provider)->Self{
+        let cancel=Arc::new(AtomicBool::new(false));
+        Self{provider,sample:Sample::new(false,cancel.clone()),stage:Cell::new(0),
+            cancel,reads:Cell::new(0),batches:Cell::new(0),next_key:Cell::new(0)}
+    }
+
+    fn browser(&self,url:&str)->Result<()>{
+        use std::{io::Write,net::TcpStream};
+        let args:std::collections::HashMap<_,_>=form_urlencoded::parse(url.split_once('?').unwrap().1.as_bytes()).collect();
+        assert_eq!(args["code_challenge_method"],"S256");
+        assert!(args["code_challenge"].len()>=43);
+        assert_eq!(args["login_hint"],"trial@example.test");
+        let uri=args["redirect_uri"].parse::<http::Uri>().unwrap();
+        assert_eq!(uri.host(),Some(if self.provider==Provider::Google{"127.0.0.1"}else{"localhost"}));
+        let host=uri.authority().unwrap().as_str();
+        let mut s=TcpStream::connect(("127.0.0.1",uri.port_u16().unwrap())).unwrap();
+        let code=if self.stage.get()==6{"error=access_denied"}else{"code=auth%2Bcode"};
+        write!(s,"GET /?state={}&{code} HTTP/1.1\r\nHost: {host}\r\n\r\n",args["state"]).unwrap();
+        Ok(())
+    }
+}
+
+impl Transport for SignInFixture{
+    fn check(&self)->Result<()>{self.sample.check()}
+    fn send(&self,request:Request<'_>)->Result<Response>{
+        use serde_json::{Value,json};
+        self.check()?;
+        match request{
+            Request::Token{provider,form}=>{
+                assert_eq!(provider,self.provider);
+                let args:std::collections::HashMap<_,_>=form_urlencoded::parse(form.as_bytes()).collect();
+                if args["grant_type"]=="authorization_code"{
+                    assert_eq!(args["code"],"auth+code");
+                    assert!(!args["code_verifier"].is_empty());
+                }else{
+                    assert_eq!(args["grant_type"],"refresh_token");
+                    assert_eq!(args["refresh_token"],format!("trial-key-{}",self.next_key.get()));
+                }
+                if self.stage.get()==4{
+                    return Ok(Response{status:400,body:br#"{"error":"invalid_grant"}"#.to_vec().into(),retry_after:None})
+                }
+                let scope=if self.stage.get()==5{"openid"}else{
+                    self.next_key.set(self.next_key.get()+1);
+                    match provider{Provider::Google=>"https://www.googleapis.com/auth/calendar.readonly",Provider::Microsoft=>"Calendars.Read"}
+                };
+                if self.stage.get()==1{self.cancel.store(true,std::sync::atomic::Ordering::Release);}
+                let token=json!({"scope":scope,"access_token":SAMPLE,"token_type":"Bearer","refresh_token":format!("trial-key-{}",self.next_key.get())});
+                Ok(Response{status:200,body:serde_json::to_vec(&token).unwrap().into(),retry_after:None})
+            }
+            Request::Read{provider,url,bearer}=>{
+                assert_eq!(bearer,SAMPLE);
+                assert_eq!(provider,self.provider);
+                self.reads.set(self.reads.get()+1);
+                let google=provider==Provider::Google;
+                let mut response=self.sample.send(request)?;
+                let list=url.contains("calendarList?")||url.contains("/me/calendars?");
+                if !list{
+                    let key=if google{"items"}else{"value"};
+                    let mut page:Value=serde_json::from_slice(&response.body).unwrap();
+                    if url.contains("trial-page-2"){
+                        self.batches.set(self.batches.get()+1);
+                        if self.stage.get()==2{return Err(Problem::Network)}
+                    }else{
+                        let mut first=json!({});
+                        first[key]=json!([]);
+                        if google{first["nextPageToken"]=json!("trial-page-2");}
+                        else{first["@odata.nextLink"]=json!(format!("{url}&$skiptoken=trial-page-2"));}
+                        page=first;
+                    }
+                    response.body=serde_json::to_vec(&page).unwrap().into();
+                }
+                Ok(response)
+            }
+        }
+    }
+}
+
+#[test]
+fn auth_to_restart_rotates_keys_and_preserves_last_complete_calendar() {
+    for provider in [Provider::Google,Provider::Microsoft]{
+        let mut f=Fixture::open(false);
+        let client=match provider{
+            Provider::Google=>Registration{client_id:"test.apps.googleusercontent.com".into(),client_secret:"trial".into()},
+            Provider::Microsoft=>Registration{client_id:Uuid::new_v4().to_string(),client_secret:String::new()},
+        };
+        configure(&f.profile,provider,&client).unwrap();
+        let login=SignInFixture::new(provider);
+        let sign_in=||Action::SignIn(provider,"trial@example.test".into(),vec![]);
+        login.stage.set(6);
+        assert!(matches!(authorized(&f.profile,sign_in(),&login,|url|login.browser(url),|_|{}),Err(Problem::Declined)));
+        assert_eq!(login.next_key.get(),0);
+        assert!(load(&f.profile).0.is_empty());
+        login.stage.set(0);
+        let Outcome::Synced(first,changes)=authorized(&f.profile,sign_in(),&login,|url|login.browser(url),|_|{}).unwrap()else{panic!()};
+        assert_eq!(changes.added,1);
+        assert_eq!(first.events.len(),1);
+        assert_eq!(first.selected.len(),1);
+        assert_eq!(login.batches.get(),1);
+        let id=first.id;
+        let previous=fs::read(f.profile.vault().join(cache_file(id))).unwrap();
+        let refresh=||Action::Refresh(first.clone(),first.sources.iter().map(|s|s.id.clone()).collect());
+        let refresh_only=|_:&str|->Result<()>{panic!("An automatic refresh must not open a browser")};
+        for (stage,problem,expected_key) in [
+            (1,Problem::Cancelled,2),
+            (2,Problem::Network,3),
+            (4,Problem::SignIn,3),
+            (5,Problem::Permission,3)
+        ]{
+            let reads=login.reads.get();
+            login.stage.set(stage);
+            let result=authorized(&f.profile,refresh(),&login,refresh_only,|_|{});
+            assert_eq!(result.err(),Some(problem));
+            if stage!=2{assert_eq!(login.reads.get(),reads);}
+            login.cancel.store(false,std::sync::atomic::Ordering::Release);
+            // Open a new profile object and reacquire its lock, without any
+            // in-memory credentials or incomplete pages.
+            f.lock.take();
+            let (profile,lock)=Profile::at(f.root.clone(),false).unwrap();
+            f.profile=profile;f.lock=Some(lock);
+            assert_eq!(load(&f.profile).0.as_slice(),std::slice::from_ref(&first));
+            assert_eq!(fs::read(f.profile.vault().join(cache_file(id))).unwrap(),previous);
+            let stored:Token=f.profile.load_private(&token_file(id)).unwrap();
+            assert_eq!(stored.value,format!("trial-key-{expected_key}"));
+        }
+        login.stage.set(3);
+        let Outcome::Synced(all,changes)=authorized(&f.profile,refresh(),&login,refresh_only,|_|{}).unwrap()else{panic!()};
+        assert_eq!(all.id,id);
+        assert_eq!(changes.added,1);
+        assert_eq!(all.events.len(),2);
+        assert_eq!(all.selected.len(),2);
+        assert_eq!(load(&f.profile).0.as_slice(),std::slice::from_ref(&all));
+        assert_eq!(login.next_key.get(),4);
+        disconnect(&f.profile,id).unwrap();
+        assert!(load(&f.profile).0.is_empty());
+        assert!(!f.profile.vault().join(token_file(id)).exists());
+        assert!(!f.profile.vault().join(cache_file(id)).exists());
+    }
+}
 impl Drop for Fixture{
     fn drop(&mut self){
         self.lock.take();
@@ -92,7 +305,7 @@ fn sample_never_accepts_registration_or_authentication(){
         assert_eq!(configure(&test.profile,provider,&Registration::default()),Err(Problem::Unsupported));
         assert!(matches!(sample.send(Request::Token{provider,form:"ignored"}),Err(Problem::Unsupported)));
         assert!(matches!(sample.send(Request::Read{provider,url:"ignored",bearer:"ignored"}),Err(Problem::Unsupported)));
-        assert!(!registered(&test.profile,provider));
+        assert_eq!(Registrations::load(&test.profile).get(provider),SetupStatus::Missing);
     }
 }
 #[test]

@@ -74,7 +74,7 @@ impl Problem {
             Self::Browser => "Couldn’t open sign-in. Check the default browser and local loopback access.",
             Self::Declined => "Calendar access was declined. Select Connect to try again.",
             Self::SignIn => "Sign-in has expired. Reconnect this account to resume syncing.",
-            Self::Permission => "Calendar access was denied. Check read permission and administrator consent.",
+            Self::Permission => "Check that the app has read-only calendar access. Your organization may require administrator approval.",
             Self::Response => "An unexpected provider response stopped the refresh. The saved calendar is unchanged.",
             Self::InvalidPage => "The provider returned an invalid or repeated continuation. Try again later.",
             Self::TimeZone => "A calendar time could not be interpreted safely. The last download is still available.",

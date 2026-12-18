@@ -99,6 +99,7 @@ pub struct Daymark{
     pub filters:filters::Filters,pub export:filters::Filters,pub total_hits:usize,
     pub transfer:migration::ImportState,
     pub prompt:Option<Prompt>,pub hooked:bool,pub profile:Profile,pub library:Library,pub options:Options,pub accounts:Vec<Arc<Account>>,
+    pub registrations:accounts::Registrations,
     pub pending_sources:HashMap<Uuid,Vec<Source>>,
     pub broken:Vec<Uuid>,pub issues:HashMap<Uuid,daymark_calendar::sync::Failure>,
     pub activity:activity::Activity,
@@ -153,6 +154,7 @@ impl Component for Daymark {
         let page=if input.recovery.is_some(){Page::Recovery}else if welcome{Page::Welcome}else{Page::Calendar};
         let compact_test=profile.demo&&std::env::args().any(|s|s=="--compact");
         let mut app=Self{
+            registrations:accounts::Registrations::load(profile),
             include_preferences:true,drawer:false,compact_test,
             checking:input.check,check_waits:0,check_alerts:0,renders:std::cell::Cell::new(0),
             benchmark:input.benchmark.map(|start|benchmark::Run::new(start,date)),

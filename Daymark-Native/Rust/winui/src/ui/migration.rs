@@ -12,7 +12,7 @@ pub(super) fn suggestions(app:&Daymark,ctx:Ctx<'_>,p:Palette,items:&mut Vec<View
             let mut buttons:Vec<View>=vec![];
             for provider in [Provider::Google,Provider::Microsoft]{
                 if person.service.online()==Some(provider)||person.service==Service::Other{
-                    let verb=if app.profile.demo{"Try sample"}else if accounts::registered(&app.profile,provider){"Sign in"}else{"Set up"};
+                    let verb=if app.profile.demo{"Try sample"}else if app.registrations.get(provider).ready(){"Sign in"}else{"Set up"};
                     buttons.push(plain(ctx,&format!("{verb} · {}",provider.name()),Msg::Import(Request::Use(person.clone(),provider)))
                         .is_enabled(app.job.is_none()).into());
                 }

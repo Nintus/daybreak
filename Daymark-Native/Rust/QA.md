@@ -13,6 +13,8 @@ The development machine runs Windows 11 x64 with Windows App Runtime 2.x. The op
 | Accounts | Tried fictional Google and Microsoft calendars. Checked choosing calendars, updating, read-only event details, disabled example links, protected local storage and explicit opt-in reminders. |
 | Transfer | Reviewed a fictional account suggestion, local calendar file and preference. The sample does not scan installed apps. Reviewed and restored a local profile with sample connections and undid the restore. |
 
+Automated sign-in checks use a real local redirect listener with fictional Google and Microsoft replies. They cover read-only access, replacement credentials, cancellation, retry delays, restart and recovery of a protected registration. A missing primary calendar leaves no connection behind. Live sign-in and provider acceptance still need registered desktop apps.
+
 ## Reproduce the checks
 
 1. Keep the original app and backup. Open the extracted folder and run `.\Daymark.exe --test-calendar`. This profile persists independently of the regular profile. Try **Settings → Getting started**.

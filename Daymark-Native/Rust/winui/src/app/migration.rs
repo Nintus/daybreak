@@ -127,7 +127,7 @@ impl Daymark{
             if self.page!=Page::Accounts||!self.transfer.logins.contains(&person)||self.job.is_some(){return Ok(())}
             if person.service.online()!=Some(p)&&person.service!=Service::Other{return Err("This account type isn’t supported for sync yet.")}
             if demo{self.launch(ctx,Action::Connect(p),true);}
-            else if !accounts::registered(&self.profile,p){
+            else if !self.registrations.get(p).ready(){
                 self.navigate(Page::Setup(p));self.transfer.hint=Some((p,person.login));
             }else{self.launch(ctx,Action::SignIn(p,person.login,self.accounts.clone()),true);}
             return Ok(())

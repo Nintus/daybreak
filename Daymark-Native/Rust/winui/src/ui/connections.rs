@@ -1,5 +1,6 @@
 use super::*;
-use crate::accounts::registered;
+use crate::accounts::SetupStatus;
+use daymark_calendar::oauth::Registration;
 
 fn progress(app:&Daymark,ctx:Ctx<'_>,p:Palette)->Vec<View>{
     let Some(job)=&app.job else{return vec![]};
@@ -9,12 +10,15 @@ fn progress(app:&Daymark,ctx:Ctx<'_>,p:Palette)->Vec<View>{
             plain(ctx,"Cancel",Msg::Cancel).grid_column(2))).into()]
 }
 fn provider_card(provider:Provider,app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
-    let ready=registered(&app.profile,provider);
+    let status=app.registrations.get(provider);
+    let ready=status.ready();
     let (name,summary)=match provider{
         Provider::Google=>("Google Calendar","Gmail and Google Workspace"),
         Provider::Microsoft=>("Microsoft Outlook","Outlook.com and Microsoft 365")
     };
-    let mut commands=vec![plain(ctx,if ready{"Setup"}else{"Set up"},Msg::Page(Page::Setup(provider))).into()];
+    let summary=if app.profile.demo{summary.to_string()}else{format!("{summary}\n{}",status.label())};
+    let setup=match status{SetupStatus::Missing=>"Set up",SetupStatus::Ready=>"Setup",SetupStatus::Unreadable=>"Repair"};
+    let mut commands=vec![plain(ctx,setup,Msg::Page(Page::Setup(provider))).into()];
     if app.profile.demo{
         let existing=app.accounts.iter().any(|a|a.provider==provider);
         if !existing{commands.push(available(ctx,&format!("Try {} sample",provider.name()),Msg::Connect(provider),p,app.job.is_none()).into());}
@@ -25,34 +29,43 @@ fn provider_card(provider:Provider,app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
 }
 fn setup(app:&Daymark,ctx:Ctx<'_>,p:Palette,provider:Provider)->View{
     let google=provider==Provider::Google;
-    let ready=registered(&app.profile,provider);
+    let status=app.registrations.get(provider);
+    let ready=status.ready();
     let connected=app.accounts.iter().any(|a|a.provider==provider);
     let can_change=!app.profile.demo && app.job.is_none();
     let mut items=progress(app,ctx,p);
     if app.profile.demo{items.push(body("These instructions are available in the sample. Open Daymark normally to connect a real account.",p).into());}
     items.push(body("This preview uses your own desktop application registration. Register once, then sign in with your browser. Keep all client files on your PC.",p).into());
+    if status==SetupStatus::Unreadable{
+        items.push(label("Daymark couldn’t open a valid registration for this provider. Save the desktop registration again. Your downloaded calendars will stay on this PC.",14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
+    }
     items.push(heading("1   Register the desktop app",p).into());
     if google{
         items.push(body("Create a Google Cloud project and enable the Google Calendar API. In Google Auth Platform, set Branding and Audience. If the app is in testing, add your own account as a test user.",p).into());
         items.push(plain(ctx,"Open Google Cloud Console  ↗",Msg::OpenLink("https://console.cloud.google.com/")).into());
         items.push(heading("2   Grant read access only",p).into());
         items.push(body("Under Data Access, add the calendar.readonly scope. In Clients, create a Desktop app and download its JSON file. Choose that file here. Daymark reads the installed client ID and secret.",p).into());
-        items.push(plain(ctx,if ready{"Replace desktop JSON…"}else{"Choose desktop JSON…"},Msg::File(FileKind::Google)).is_enabled(can_change).into());
+        items.push(plain(ctx,if status!=SetupStatus::Missing{"Replace desktop JSON…"}else{"Choose desktop JSON…"},Msg::File(FileKind::Google)).is_enabled(can_change).into());
     }else{
         items.push(body("In Microsoft Entra, open App registrations and select New registration. Choose the account types you use. For work and Outlook.com together, choose organizational and personal Microsoft accounts.",p).into());
         items.push(plain(ctx,"Open Microsoft Entra  ↗",Msg::OpenLink("https://entra.microsoft.com/")).into());
         items.push(heading("2   Configure sign-in",p).into());
         items.push(body("Under Authentication, add Mobile and desktop applications. Add http://localhost as a redirect. Under API permissions, add Microsoft Graph delegated Calendars.Read. Paste the Application (client) ID from Overview. Leave client secrets out.",p).into());
         items.push(field(ctx,"Application (client) ID",&app.client,Msg::Client).placeholder_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx").is_enabled(can_change).into());
-        items.push(plain(ctx,"Save registration",Msg::Configure(provider)).is_enabled(can_change&&!app.client.trim().is_empty()).into());
+        let client=Registration{client_id:app.client.trim().into(),client_secret:String::new()};
+        let valid=client.check(provider).is_ok();
+        if !client.client_id.is_empty()&&!valid{
+            items.push(label("Use the 36-character Application (client) ID with hyphens and no braces.",14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
+        }
+        items.push(plain(ctx,"Save registration",Msg::Configure(provider)).is_enabled(can_change&&valid).into());
     }
     items.push(heading("3   Connect your calendar",p).into());
     items.push(body("Allow calendar reading in your browser. Daymark downloads the primary calendar first. Choose additional calendars under Accounts. Windows protects saved sign-in details and downloads for this user.",p).into());
-    if ready{items.push(strong("Registration saved on this PC",14.,p.main).into());}
+    if ready{items.push(body(format!("Registration checked on this PC. Connect to verify sign-in with {}.",provider.name()),p).into());}
     if let Some(login)=app.transfer.hint(provider){items.push(body(format!("Sign in with {login}. You can choose a different account in your browser."),p).into());}
     items.push(available(ctx,&format!("Connect {}",provider.name()),Msg::Connect(provider),p,ready&&app.job.is_none()&&!app.profile.demo).into());
     if connected&&!app.profile.demo{items.push(body("If your registration is missing or has changed, save the replacement here. Your downloads stay on this PC. You may need to reconnect each account.",p).into());}
-    else if ready{items.push(subtle(ctx,"Remove registration…",Msg::Ask(Confirm::ForgetApp(provider))).is_enabled(can_change).into());}
+    else if status!=SetupStatus::Missing{items.push(subtle(ctx,"Remove registration…",Msg::Ask(Confirm::ForgetApp(provider))).is_enabled(can_change).into());}
     panel(ctx,p,&format!("Set up {}",provider.name()),Page::Accounts,items)
 }
 pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
@@ -125,7 +138,8 @@ pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
             items.push(body(format!("Last download   ·   {}",changes.summary()),p).into());
         }
         let pause=app.provider_pause(id);
-        let ready=!busy&&pause.is_none();
+        let configured=app.profile.demo||app.registrations.get(account.provider).ready();
+        let ready=!busy&&pause.is_none()&&configured;
         if let Some(issue)=app.issues.get(&id){
             let problem=match &issue.problem{
                 Problem::Busy(_)=>"The provider asked Daymark to slow down.".to_string(),
@@ -135,9 +149,9 @@ pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
             if matches!(issue.problem,Problem::SignIn){
                 items.push(body("Reconnect with the original account to keep its calendar choices and saved events.",p).into());
             }
-            if matches!(issue.problem,Problem::Registration){
-                items.push(plain(ctx,"Review registration",Msg::Page(Page::Setup(account.provider))).into());
-            }
+        }
+        if !configured||app.issues.get(&id).is_some_and(|f|matches!(f.problem,Problem::Registration)){
+            items.push(plain(ctx,"Review registration",Msg::Page(Page::Setup(account.provider))).into());
         }
         if let Some(at)=pause{
             items.push(body(format!("Sync available after {}.",at.format("%b %-d at %H:%M:%S")),p).into());

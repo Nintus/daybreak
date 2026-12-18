@@ -90,9 +90,17 @@ impl Daymark{
             9=>Message::SaveSelection,
             10=>{
                 if self.accounts[0].events.len()!=2{return Err("Additional calendar did not appear.")}
-                Message::RefreshAll
+                self.update(Message::Automatic(true),ctx);
+                self.update(Message::RefreshAll,ctx);
+                if self.queue.len()!=1||self.activity.batch.is_none(){return Err("Sync all did not queue the other provider.")}
+                self.update(Message::Automatic(false),ctx);
+                if self.queue.len()!=1||self.job.as_ref().is_none_or(|j|j.cancel.load(Ordering::Acquire)){
+                    return Err("Disabling automatic refresh interrupted a manual batch.")
+                }
+                Message::ResetNotice
             }
             11=>{
+                if self.activity.batch.is_some()||self.activity.changes.len()!=2{return Err("Manual sync did not finish for both providers.")}
                 let (saved,broken,error)=accounts::load(&self.profile);
                 if error||!broken.is_empty()||saved.len()!=2||saved.iter().map(|a|a.events.len()).sum::<usize>()!=3{return Err("Offline cache could not be reopened.")}
                 Message::Undo(false)

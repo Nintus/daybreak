@@ -1,12 +1,11 @@
 use super::*;
 
 use activity::{Attempt, Batch, Operation};
-use daymark_calendar::sync::{Failure, refresh_due};
+use daymark_calendar::sync::Failure;
 
 impl Daymark{
     fn due(&self,account:&Account,now:Instant<Utc>)->Option<Instant<Utc>>{
-        let planned=refresh_due(account,self.issues.get(&account.id),now)?;
-        Some(self.activity.deferred.get(&account.id).copied().unwrap_or(planned).max(planned))
+        self.activity.due(account,self.issues.get(&account.id),now)
     }
     pub fn next_attempt(&self,id:Uuid)->Option<Instant<Tz>>{
         if !self.options.sync||self.paused.is_some(){return None}
@@ -26,14 +25,16 @@ impl Daymark{
         if self.profile.demo{return Err("Open your regular profile to set up a real account.")}
         if self.job.is_some(){return Err("Finish the active sync first.")}
         client.check(provider).map_err(|_|"Check the desktop application ID. For Microsoft, use the ID without braces.")?;
-        if self.accounts.iter().any(|a|a.provider==provider)||accounts::registered(&self.profile,provider){
+        if self.accounts.iter().any(|a|a.provider==provider)||self.registrations.get(provider)!=accounts::SetupStatus::Missing{
             self.ask(Confirm::Registration(provider,Arc::new(client)));
             Ok(())
         }else{self.save_registration(provider,&client)}
     }
     pub(super) fn save_registration(&mut self,provider:Provider,client:&Registration)->Check<()>{
         if self.job.is_some(){return Err("Finish the active sync first.")}
-        accounts::configure(&self.profile,provider,client).map_err(|_|"Couldn’t save the protected registration.")?;
+        let result=accounts::configure(&self.profile,provider,client);
+        self.registrations=accounts::Registrations::load(&self.profile);
+        result.map_err(|_|"Couldn’t save and reopen the protected registration. Check available storage and try again.")?;
         self.client.clear();
         let affected:Vec<_>=self.accounts.iter().filter(|a|a.provider==provider).map(|a|a.id).collect();
         let mut reconnect=0;
@@ -41,9 +42,12 @@ impl Daymark{
             if !accounts::registration_matches(&self.profile,id,client){
                 self.failure(id,Problem::SignIn);
                 reconnect+=1;
-            }else if self.issues.get(&id).is_some_and(|f|matches!(f.problem,Problem::Registration|Problem::SignIn)){
-                self.issues.remove(&id);
-                let _=accounts::store_failure(&self.profile,id,None);
+            }else if let Some(issue)=self.issues.get(&id)
+                && matches!(issue.problem,Problem::Registration|Problem::SignIn){
+                let remaining=issue.after_repair(Utc::now());
+                accounts::store_failure(&self.profile,id,remaining.as_ref())
+                    .map_err(|_|"Registration saved. Couldn’t update the sync status. Try syncing again.")?;
+                if let Some(pause)=remaining{self.issues.insert(id,pause);}else{self.issues.remove(&id);}
             }
         }
         if affected.is_empty(){
@@ -87,7 +91,7 @@ impl Daymark{
         });
     }
     pub(super) fn schedule(&mut self,ctx:&ComponentContext<Self>,manual:bool){
-        if (self.profile.demo&&!manual)||self.job.is_some() || !self.queue.is_empty(){return}
+        if (!manual&&(self.profile.demo||!self.options.sync))||self.job.is_some() || !self.queue.is_empty(){return}
         if !manual&&self.accounts.is_empty(){self.paused=None;return}
         if self.paused.is_some()&&!manual{
             self.paused=platform::refresh::pause_reason(self.options.metered);
@@ -112,6 +116,9 @@ impl Daymark{
     fn finish(&mut self,ctx:&ComponentContext<Self>,tag:Uuid,id:Option<Uuid>,result:Result<Arc<Outcome>,Problem>){
         if self.job.as_ref().is_none_or(|job|job.tag!=tag){return}
         let Some(job)=self.job.take()else{return};
+        if matches!(result,Err(Problem::Registration)){
+            self.registrations=accounts::Registrations::load(&self.profile);
+        }
         let manual=job.interactive;
         let problem=match &result{
             Ok(result) if matches!(&**result,Outcome::Review(..))=>Some(Problem::Selection),
@@ -194,15 +201,18 @@ impl Daymark{
         use Message::*;
         match msg{
             Metered(value)=>{
-                self.options.metered=value;self.preferences()?;
+                self.update_options(|o|o.metered=value)?;
                 if self.options.sync{self.schedule(ctx,false);}
             }
             Automatic(value)=>{
-                self.options.sync=value;
-                self.preferences()?;
+                self.update_options(|o|o.sync=value)?;
                 if value{self.schedule(ctx,false);}else{
-                    self.paused=None;self.queue.clear();
-                    if let Some(job)=&self.job&&!job.interactive{job.cancel.store(true,Ordering::Release);}
+                    self.paused=None;
+                    // A manually initiated Sync all owns its remaining queue.
+                    if let Some(job)=&self.job&&!job.interactive{
+                        self.queue.clear();
+                        job.cancel.store(true,Ordering::Release);
+                    }
                 }
             }
             Client(s)=>self.client=s,

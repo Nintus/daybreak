@@ -34,11 +34,16 @@ impl Web {
         ok(unsafe{WinHttpSetTimeouts(session.0,10_000,15_000,15_000,25_000)})?;
         Ok(Self{session,stop,deadline:Instant::now()+Duration::from_secs(360)})
     }
-    fn read(&self,request:&Handle,limit:usize)->Result<Zeroizing<Vec<u8>>>{
+    fn read(&self,request:&Handle,limit:usize,finish_exchange:bool)->Result<Zeroizing<Vec<u8>>>{
         let mut body=Zeroizing::new(vec![]);
         let mut buffer=Zeroizing::new([0_u8;32*1024]);
         loop{
-            self.check()?;
+            // An already-sent token request may rotate a refresh token.
+            // Finish this one bounded response so a cancelled download
+            // doesn't lose the only valid sign-in. No new request follows.
+            if finish_exchange {
+                if Instant::now()>=self.deadline{return Err(Problem::Timeout)}
+            }else{self.check()?;}
             let mut read=0;
             // SAFETY: the read is synchronous. Both output buffers are live and sized.
             ok(unsafe{WinHttpReadData(request.0,buffer.as_mut_ptr().cast(),buffer.len() as u32,&mut read)})?;
@@ -92,9 +97,9 @@ impl Transport for Web{
             let retry_after=(WinHttpQueryHeaders(req.0,WINHTTP_QUERY_RETRY_AFTER,null(),wait.as_mut_ptr().cast(),&mut bytes,null_mut())!=0)
                 .then(||String::from_utf16_lossy(&wait[..bytes as usize/2]));
             let body=match status{
-                200=>self.read(&req,limit)?,
-                400 if verb=="POST"=>self.read(&req,limit)?,
-                403 if verb=="GET"=>self.read(&req,256*1024)?,
+                200=>self.read(&req,limit,verb=="POST")?,
+                400|401 if verb=="POST"=>self.read(&req,limit,false)?,
+                403 if verb=="GET"=>self.read(&req,256*1024,false)?,
                 _=>Zeroizing::new(vec![]),
             };
             Ok(Response{status:status as u16,body,retry_after})

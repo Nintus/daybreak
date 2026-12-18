@@ -59,13 +59,15 @@ impl Failure {
     pub fn after(previous: Option<&Self>, problem: Problem, now: DateTime<Utc>) -> Self {
         let attempts = previous.filter(|s|s.automatic.is_some())
             .map_or(1, |s|s.attempts.saturating_add(1));
-        let limited_until = match problem {
+        // A local state change (e.g. replacing a desktop registration)
+        // must not shorten an outstanding pause from the service.
+        let limited_until = previous.and_then(|f|f.blocked_until(now)).max(match problem {
             Problem::Busy(delay) => {
                 let seconds = delay.as_secs().clamp(1, i32::MAX as u64) as i64;
                 now.checked_add_signed(Duration::seconds(seconds))
             }
             _ => None,
-        };
+        });
         let automatic = match problem {
             Problem::SignIn | Problem::Permission | Problem::Registration | Problem::Selection
             | Problem::WrongAccount | Problem::Limit | Problem::Duplicate | Problem::Unsupported
@@ -78,6 +80,17 @@ impl Failure {
             }
         };
         Self { problem, attempts, last_attempt: now, automatic, limited_until }
+    }
+
+    /// Restoring a matching registration resolves the sign-in problem, but
+    /// an earlier retry deadline still applies to this connection.
+    pub fn after_repair(&self, now: DateTime<Utc>) -> Option<Self> {
+        if !matches!(self.problem, Problem::Registration | Problem::SignIn) {
+            return Some(self.clone());
+        }
+        let until = self.blocked_until(now)?;
+        let delay = (until - now).to_std().ok()?;
+        Some(Self { problem: Problem::Busy(delay), automatic: Some(until), ..self.clone() })
     }
 
     pub fn blocked_until(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {

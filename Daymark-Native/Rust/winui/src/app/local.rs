@@ -100,6 +100,7 @@ impl Daymark{
             Confirm::ForgetApp(provider)=>{
                 if self.job.is_some()||self.accounts.iter().any(|a|a.provider==provider){return Err("Disconnect accounts using this registration first.")}
                 accounts::clear_registration(&self.profile,provider).map_err(|_|"Couldn’t remove the registration.")?;
+                self.registrations=accounts::Registrations::load(&self.profile);
                 self.info("Removed the desktop registration from this PC.");
             }
             Confirm::Restore(doc)|Confirm::Import(doc,_)=>{

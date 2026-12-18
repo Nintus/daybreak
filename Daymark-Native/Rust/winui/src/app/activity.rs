@@ -86,7 +86,7 @@ fn revision() -> &'static str {
 
 fn account_summary(
     account: &Account, index: usize, issue: Option<&Failure>, changes: Option<Changes>,
-    now: Instant<Utc>, automatic: bool,
+    now: Instant<Utc>, automatic: bool, activity: &Activity,
 ) -> String {
     let age = (now - account.refreshed).num_minutes().max(0);
     let mut lines = format!("Connection {} · {} · {} calendars · {} appointments\nLast successful download {age} minutes ago",
@@ -101,7 +101,7 @@ fn account_summary(
         let _ = write!(lines, "\nProvider pause · {} seconds remaining", (until-now).num_seconds());
     }
     if automatic {
-        let next = refresh_due(account,issue,now).map_or_else(
+        let next = activity.due(account,issue,now).map_or_else(
             || "Waiting for an action".to_owned(),
             |at|format!("Next check in {} seconds", (at-now).num_seconds().max(0)));
         let _ = write!(lines,"\n{next}");
@@ -126,7 +126,7 @@ impl Daymark {
         }
         for (i,a) in self.accounts.iter().enumerate() {
             let summary=account_summary(a,i,self.issues.get(&a.id),self.activity.changes.get(&a.id).copied(),
-                now,self.options.sync && self.paused.is_none());
+                now,self.options.sync && self.paused.is_none(),&self.activity);
             let _ = writeln!(lines, "\n{summary}");
         }
         lines
@@ -140,6 +140,13 @@ pub struct Activity {
     pub preview: String,
     pub deferred: HashMap<Uuid, Instant<Utc>>,
     pub batch: Option<Batch>,
+}
+
+impl Activity {
+    pub(super) fn due(&self, account: &Account, issue: Option<&Failure>, now: Instant<Utc>) -> Option<Instant<Utc>> {
+        let planned = refresh_due(account,issue,now)?;
+        Some(self.deferred.get(&account.id).copied().unwrap_or(planned).max(planned))
+    }
 }
 
 #[derive(Default)]
@@ -163,7 +170,11 @@ mod tests {
             refreshed:now-Span::minutes(37),
         };
         let failure=Failure::after(None,Problem::Busy(Duration::from_secs(80)),now);
-        let report=account_summary(&account,0,Some(&failure),Some(Changes::default()),now,true);
+        let mut activity=Activity::default();
+        let report=account_summary(&account,0,Some(&failure),Some(Changes::default()),now,true,&activity);
+        activity.deferred.insert(account.id,now+Span::minutes(15));
+        let cancelled=account_summary(&account,0,Some(&failure),None,now,true,&activity);
+        assert!(cancelled.contains("Next check in 900 seconds"));
         for text in ["secret","@","Design review","personal",account.id.to_string().as_str()] {
             assert!(!report.contains(text));
         }

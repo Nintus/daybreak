@@ -123,6 +123,32 @@ impl Session{
     }
 }
 
+// The scope member may be omitted when it matches the request (RFC 6749
+// section 5.1). If supplied, verify the grant before fetching a calendar or
+// replacing a stored key. Do not accept a broader calendar permission.
+fn check_scope(provider:Provider,scope:&str)->Result<()>{
+    let mut calendar=false;
+    for word in scope.split_ascii_whitespace(){
+        let value=if provider==Provider::Microsoft{
+            word.strip_prefix("https://graph.microsoft.com/").unwrap_or(word)
+        }else{word};
+        match (provider,value){
+            (Provider::Google,GOOGLE_SCOPE)|(Provider::Microsoft,"Calendars.Read")=>calendar=true,
+            (_, "openid"|"profile"|"email"|"offline_access")=>{},
+            (Provider::Google,"https://www.googleapis.com/auth/userinfo.email"|"https://www.googleapis.com/auth/userinfo.profile")=>{},
+            (Provider::Microsoft,"User.Read")=>{},
+            _=>return Err(Problem::Permission),
+        }
+    }
+    if calendar{Ok(())}else{Err(Problem::Permission)}
+}
+
+// Reject malformed values such as JSON null instead of treating them as
+// the omitted (unchanged) scope case.
+fn provided_scope<'de,D:serde::Deserializer<'de>>(deserializer:D)->std::result::Result<Option<String>,D::Error>{
+    String::deserialize(deserializer).map(Some)
+}
+
 pub struct Grant{
     pub access:Zeroizing<String>,
     pub refresh:Zeroizing<String>,
@@ -139,21 +165,38 @@ fn exchange<'a>(transport:&impl Transport,provider:Provider,registration:&'a Reg
     let payload=Zeroizing::new(form(&params));
     let response=transport.send(Request::Token{provider,form:&payload})?;
     #[derive(Deserialize)]
-    struct TokenReply{access_token:Option<String>,refresh_token:Option<String>,token_type:Option<String>,error:Option<String>}
+    struct TokenReply{
+        access_token:Option<String>,refresh_token:Option<String>,token_type:Option<String>,error:Option<String>,
+        #[serde(default,deserialize_with="provided_scope")]
+        scope:Option<String>,
+    }
+    impl Drop for TokenReply{
+        fn drop(&mut self){
+            if let Some(s)=&mut self.access_token{s.zeroize();}
+            if let Some(s)=&mut self.refresh_token{s.zeroize();}
+        }
+    }
     if response.body.len()>256*1024{return Err(Problem::Response)}
-    if response.status!=400{response.ensure_success()?;}
-    let data:TokenReply=serde_json::from_slice(&response.body).map_err(|_|Problem::Response)?;
+    if !matches!(response.status,400|401){response.ensure_success()?;}
+    let mut data:TokenReply=serde_json::from_slice(&response.body).map_err(|_|if response.status==401{Problem::Registration}else{Problem::Response})?;
     if response.status!=200 || data.error.is_some(){
         return Err(match data.error.as_deref(){
             Some("invalid_grant"|"interaction_required"|"consent_required")=>Problem::SignIn,
+            Some("access_denied") if previous.is_some()=>Problem::Permission,
             Some("access_denied")=>Problem::Declined,
+            Some("invalid_scope"|"insufficient_scope")=>Problem::Permission,
+            Some("temporarily_unavailable"|"server_error")=>Problem::Service(503),
             _=>Problem::Registration
         })
     }
-    if !data.token_type.is_some_and(|s|s.eq_ignore_ascii_case("Bearer")){return Err(Problem::Response)}
+    if !data.token_type.as_deref().is_some_and(|s|s.eq_ignore_ascii_case("Bearer")){return Err(Problem::Response)}
+    if let Some(scope)=data.scope.as_deref(){check_scope(provider,scope)?;}
     let usable=|s:&String| !s.is_empty() && s.len()<=64*1024 && s.bytes().all(|b|b.is_ascii_graphic());
-    let access=Zeroizing::new(data.access_token.filter(usable).ok_or(Problem::Response)?);
-    let refresh=Zeroizing::new(data.refresh_token.or_else(||previous.map(str::to_owned)).filter(usable).ok_or(Problem::SignIn)?);
+    if !data.access_token.as_ref().is_some_and(usable){return Err(Problem::Response)}
+    let access=Zeroizing::new(data.access_token.take().ok_or(Problem::Response)?);
+    if data.refresh_token.is_none(){data.refresh_token=previous.map(str::to_owned);}
+    if !data.refresh_token.as_ref().is_some_and(usable){return Err(Problem::SignIn)}
+    let refresh=Zeroizing::new(data.refresh_token.take().ok_or(Problem::SignIn)?);
     Ok(Grant{access,refresh})
 }
 pub fn refresh(transport:&impl Transport,provider:Provider,registration:&Registration,token:&str)->Result<Grant>{
