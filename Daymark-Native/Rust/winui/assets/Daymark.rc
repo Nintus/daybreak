@@ -1,0 +1,28 @@
+#pragma code_page(65001)
+1 VERSIONINFO
+ FILEVERSION DAYMARK_NUMERIC_VERSION
+ PRODUCTVERSION DAYMARK_NUMERIC_VERSION
+ FILEOS 0x40004
+ FILETYPE 0x1
+ FILESUBTYPE 0x0
+ FILEFLAGSMASK 0x3f
+ FILEFLAGS 0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "000004b0"
+        BEGIN
+            VALUE "FileDescription", "Daymark Calendar"
+            VALUE "FileVersion", "DAYMARK_PACKAGE_VERSION"
+            VALUE "LegalCopyright", "Daymark contributors"
+            VALUE "OriginalFilename", "Daymark.exe"
+            VALUE "ProductName", "Daymark"
+            VALUE "ProductVersion", "DAYMARK_PACKAGE_VERSION"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0, 0x04b0
+    END
+END
+1 ICON "DAYMARK_ICON_PATH"

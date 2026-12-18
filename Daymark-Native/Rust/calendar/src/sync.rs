@@ -13,6 +13,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod pages;
+mod activity;
+pub use activity::{Changes, Failure, INTERVAL_MINUTES, refresh_due};
 mod links;
 pub use links::{Destination,EventLinks};
 pub use pages::{discover, snapshot, snapshot_checked, refresh_checked, SyncPlan};
@@ -57,7 +59,7 @@ fn escape(value:&str) -> String {
 }
 
 /// Safe for display. Never include URLs, response text, authentication codes, or tokens.
-#[derive(Debug,Clone,PartialEq,Eq)]
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 pub enum Problem {
     Network, Timeout, Cancelled, Registration, Browser, Declined, SignIn, Permission, Response,
     InvalidPage, TimeZone, Storage, Limit, Selection, WrongAccount, Duplicate, Busy(Duration), Service(u16), Unsupported,
@@ -212,12 +214,13 @@ fn clipped(value:&str,limit:usize)->String {
 }
 fn flag(v:&Value,key:&str)->bool {v.get(key).and_then(Value::as_bool).unwrap_or_default()}
 
-fn instant(point:&Value, google:bool)->Result<DateTime<Utc>> {
+fn instant(point:&Value)->Result<DateTime<Utc>> {
     let value=required(point,"dateTime")?;
     if let Ok(date)=DateTime::parse_from_rfc3339(value) {return Ok(date.to_utc());}
-    if google {return Err(Problem::TimeZone);}
+    // Both providers may send wall time with a separate named zone. Do not
+    // guess an offset for ambiguous or skipped times during a DST change.
     let wall=value.parse::<NaiveDateTime>().map_err(|_|Problem::Response)?;
-    zone(required(point,"timeZone")?).and_then(|z|z.from_local_datetime(&wall).single())
+    text(point,"timeZone").and_then(zone).and_then(|z|z.from_local_datetime(&wall).single())
         .map(|d|d.to_utc()).ok_or(Problem::TimeZone)
 }
 
@@ -257,7 +260,7 @@ fn map_event(provider:Provider, account:Uuid, source:&Source,item:&Value)->Resul
         };
         event.start=date(start)?;event.end=date(end)?;
     } else {
-        let first=instant(start,google)?; let last=instant(end,google)?;
+        let first=instant(start)?; let last=instant(end)?;
         let name=if google{text(start,"timeZone")}else{text(item,"originalStartTimeZone").or_else(|| text(start,"timeZone"))}.unwrap_or("UTC");
         let z=match zone(name){Some(z)=>z,None if !all_day=>chrono_tz::UTC,None=>return Err(Problem::TimeZone)};
         event.start=first.with_timezone(&z).naive_local();

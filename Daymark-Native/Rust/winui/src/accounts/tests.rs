@@ -14,7 +14,7 @@ impl Fixture{
         run(&self.profile,action,Arc::new(AtomicBool::new(false)),|_|{}).unwrap()
     }
     fn sync(&self,action:Action)->Arc<Account>{
-        let Outcome::Synced(a)=self.run(action)else{panic!("expected a completed download")};
+        let Outcome::Synced(a,_)=self.run(action)else{panic!("expected a completed download")};
         a
     }
 }
@@ -141,9 +141,9 @@ fn reconnect_with_a_removed_calendar_keeps_cache_and_offers_review(){
     let fewer=Fewer(Sample::new(true,Arc::new(AtomicBool::new(false))));
     let token=|s:&str|Some(Token{client:"example".into(),value:s.into()});
     for provider in [Provider::Google,Provider::Microsoft]{
-        let Outcome::Synced(first)=download(&test.profile,&offline,SAMPLE,Action::Connect(provider),token("first"),|_|{}).unwrap() else{panic!()};
+        let Outcome::Synced(first,_)=download(&test.profile,&offline,SAMPLE,Action::Connect(provider),token("first"),|_|{}).unwrap() else{panic!()};
         let all=first.sources.iter().map(|s|s.id.clone()).collect();
-        let Outcome::Synced(both)=download(&test.profile,&offline,SAMPLE,Action::Refresh(first,all),None,|_|{}).unwrap() else{panic!()};
+        let Outcome::Synced(both,_)=download(&test.profile,&offline,SAMPLE,Action::Refresh(first,all),None,|_|{}).unwrap() else{panic!()};
         assert_eq!(both.events.len(),2);
         let id=both.id;
         let cache=test.profile.vault().join(cache_file(id));
@@ -162,10 +162,49 @@ fn reconnect_with_a_removed_calendar_keeps_cache_and_offers_review(){
         assert_eq!(sources.len(),1);
         assert_eq!(fs::read(&cache).unwrap(),before);
         let keep=sources.into_iter().map(|s|s.id).collect();
-        let Outcome::Synced(updated)=download(&test.profile,&fewer,SAMPLE,Action::Refresh(both,keep),None,|_|{}).unwrap() else{panic!()};
+        let Outcome::Synced(updated,_)=download(&test.profile,&fewer,SAMPLE,Action::Refresh(both,keep),None,|_|{}).unwrap() else{panic!()};
         assert_eq!(updated.events.len(),1);
         assert_eq!(updated.id,id);
         assert_eq!(updated.selected.len(),1);
         assert_ne!(fs::read(&cache).unwrap(),before);
+    }
+}
+#[test]
+fn a_replaced_registration_preserves_the_download_and_requires_the_right_sign_in() {
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let test = Fixture::open(false);
+        let client = |n:u128| match provider {
+            Provider::Google => Registration {client_id:format!("trial-{n}.apps.googleusercontent.com"),client_secret:format!("private-{n}")},
+            Provider::Microsoft => Registration {client_id:Uuid::from_u128(n).to_string(),client_secret:String::new()},
+        };
+        let original=client(1);
+        let other=client(2);
+        configure(&test.profile,provider,&original).unwrap();
+        let transport = Sample::new(false, Arc::new(AtomicBool::new(false)));
+        let key=Token{client:original.client_id.clone(),value:"fictional-token".into()};
+        let Outcome::Synced(first,changes)=download(&test.profile,&transport,SAMPLE,Action::Connect(provider),Some(key),|_|{}).unwrap() else{panic!()};
+        assert_eq!(changes.added,1);
+        let id=first.id;
+        let old=fs::read(test.profile.vault().join(cache_file(id))).unwrap();
+        assert!(registration_matches(&test.profile,id,&original));
+        configure(&test.profile,provider,&other).unwrap();
+        assert!(!registration_matches(&test.profile,id,&other));
+        let failure=Failure::after(None, Problem::SignIn, Utc::now());
+        store_failure(&test.profile,id,Some(&failure)).unwrap();
+        let stored=load(&test.profile).0.pop().unwrap();
+        assert_eq!(load_failure(&test.profile,&stored),Some(failure));
+        assert_eq!(fs::read(test.profile.vault().join(cache_file(id))).unwrap(),old);
+        assert_eq!(*first,*stored);
+        let bytes=fs::read(test.profile.vault().join(failure_file(id))).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("SignIn"));
+        let key=Token{client:other.client_id.clone(),value:"fictional-replacement".into()};
+        let Outcome::Synced(updated,changes)=download(&test.profile,&transport,SAMPLE,Action::Reconnect(first),Some(key),|_|{}).unwrap() else{panic!()};
+        assert_eq!(changes,Changes::default());
+        assert!(registration_matches(&test.profile,id,&other));
+        assert_eq!(updated.id,id);
+        store_failure(&test.profile,id,None).unwrap();
+        assert_eq!(load_failure(&test.profile,&updated),None);
+        disconnect(&test.profile,id).unwrap();
+        assert!(!test.profile.vault().join(failure_file(id)).exists());
     }
 }

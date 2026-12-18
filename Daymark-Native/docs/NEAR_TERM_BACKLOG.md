@@ -20,17 +20,17 @@ The [0.16 Rust and WinUI preview](../Rust/README.md) is local and unsigned. Chec
 - [ ] **4. Tested rollback.** Run an update, simulate failure, and recover the previous binary and its compatible data. Show where to find the preserved backup when a data schema changes.
 - [x] **5. Five-minute first run.** Offer a clear choice between starting locally, importing calendars, or connecting an account. A new user can create their first event without signing in.
 - [x] **6. Recovery screen.** Detect damaged data or a failed write and present the last readable backup, path, and a retry or restore action. Opening the screen leaves the original file intact.
-- [ ] **7. Versioned whole-profile backup.** Include local calendar data, tasks, named sets and optional preferences in a reviewed archive. Keep tokens and credential files outside it. Test restore into an empty profile and explicit replacement of an existing one.
-- [ ] **8. Support diagnostics.** Generate a local diagnostic bundle with explicit preview and redaction. Include the app version, failing operation, and sync status without event titles, email addresses, or secrets by default.
+- [x] **7. Versioned whole-profile backup.** Include local calendar data, tasks, named sets and optional preferences in a reviewed archive. Keep tokens and credential files outside it. Test restore into an empty profile and explicit replacement of an existing one.
+- [x] **8. Support diagnostics.** Generate a local text report with explicit preview and redaction. Include the app version, failing operation, and sync status without event titles, email addresses, or secrets by default.
 
 ## P0 · Connected calendar foundations
 
 - [ ] **9. Live Google sign-in QA.** Connect a disposable account, select calendars, refresh, restart, and revoke consent. Record exactly what a user sees at each step.
 - [ ] **10. Live Microsoft sign-in QA.** Test a personal Outlook account and a work or school account where policy permits. Record how administrative consent, multiple accounts, and expired sessions recover.
-- [x] **11. Account and calendar status.** Show each calendar's last successful refresh, coverage dates and cached event count. Show current-session errors and retry times on the affected account and keep the previous cache visible.
+- [x] **11. Account and calendar status.** Show each calendar's last successful refresh, coverage dates and cached event count. Show errors and retry times on the affected account and keep the previous cache visible.
 - [x] **12. Targeted refresh.** Refresh one account's chosen calendars with per-calendar progress and cancellation before saving. A cancellation keeps the previous complete cache visible.
 - [x] **13. Incremental reads.** Save Google and primary Outlook cursors with the completed download. Verify live behavior in 9 and 10. A cursor reset, failed page, or disconnected account cannot turn missing pages into deleted events.
-- [ ] **14. Optional background refresh.** Respect metered connections, sleep and battery. Use bounded retries and provider backoff. Let users choose manual mode and inspect what refreshed.
+- [x] **14. Optional background refresh.** Respect metered connections, sleep and battery. Use bounded retries and provider backoff. Let users choose manual mode and inspect what refreshed.
 - [ ] **15. Persistent write queue.** Journal each authorized create, edit and delete before sending it. Restart midway through a batch and prove the queue can resume without losing work.
 - [ ] **16. Idempotent event creation.** Use stable operation identity. Simulate timeout after remote creation and confirm that retry creates exactly one event.
 - [ ] **17. Conditional updates.** Send the observed provider version with a write. Preserve both values when the provider reports that someone edited the event first.

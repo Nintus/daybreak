@@ -20,12 +20,16 @@ impl Daymark{
     }
     pub(super) fn file(&mut self,kind:FileKind,path:&Path)->Check<()>{
         match kind{
+            FileKind::Report=>{
+                if self.page!=Page::Diagnostics||self.activity.preview.is_empty(){return Err("Review the report before saving.")}
+                self.profile.export(path,self.activity.preview.as_bytes())?;
+                self.info("Report saved on this PC. Nothing was sent.");
+            }
             FileKind::Google=>{
                 if self.job.is_some(){return Err("Finish the current request first.")}
                 let data=zeroize::Zeroizing::new(read(path,65536)?);
                 let app=Registration::google_file(&data).map_err(|_|"Choose the original Google Desktop app JSON with an installed client.")?;
-                accounts::configure(&self.profile,Provider::Google,&app).map_err(|_|"Couldn’t save the protected client details.")?;
-                self.info("Google desktop registration saved. Connect when you’re ready.");
+                self.review_registration(Provider::Google,app)?;
             }
             FileKind::SaveProfile=>{
                 let bytes=backup::Archive::encode(&self.library.doc,&self.options,self.include_preferences)?;
@@ -71,6 +75,7 @@ impl Daymark{
         let Some(confirm)=self.confirm.take()else{return Ok(())};
         self.page=self.previous;
         match confirm{
+            Confirm::Registration(provider,client)=>self.save_registration(provider,&client)?,
             Confirm::Profile(archive)=>{
                 archive.apply(&mut self.library,&mut self.options)?;
                 self.after_layout();
@@ -86,7 +91,10 @@ impl Daymark{
             Confirm::Disconnect(id)=>{
                 if self.job.is_some(){return Err("Finish the active sync before disconnecting.")}
                 accounts::disconnect(&self.profile,id).map_err(|_|"Couldn’t remove all saved data for this account. Retry the disconnect.")?;
-                self.accounts.retain(|a|a.id!=id);self.broken.retain(|i|*i!=id);self.issues.remove(&id);self.next.remove(&id);self.pending_sources.remove(&id);
+                self.accounts.retain(|a|a.id!=id);self.broken.retain(|i|*i!=id);self.issues.remove(&id);self.pending_sources.remove(&id);
+                self.activity.changes.remove(&id);self.activity.deferred.remove(&id);self.activity.last=None;
+                self.sources.clear();self.selected.clear();
+                if self.accounts.is_empty(){self.paused=None;}
                 self.current=None;self.results.clear();self.reload();self.check_reminders();self.info("Disconnected on this PC. Online calendars are unchanged.");
             }
             Confirm::ForgetApp(provider)=>{

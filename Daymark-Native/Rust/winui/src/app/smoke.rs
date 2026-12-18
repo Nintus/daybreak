@@ -178,12 +178,37 @@ impl Daymark{
                 if self.page!=Page::Move||self.move_clock!="11:00"{return Err("The event menu opened the wrong appointment.")}
                 Message::Page(Page::Calendar)
             }
-            40=>Message::Close,
+            40=>{
+                if self.activity.changes.len()!=2 || self.activity.changes.values().any(|s|s.updated!=1 || s.added!=0 || s.removed!=0){
+                    return Err("The activity log didn’t count the moved appointments.")
+                }
+                Message::Page(Page::Diagnostics)
+            }
             41=>{
+                let preview=&self.activity.preview;
+                if !preview.contains("Google") || !preview.contains("Microsoft") || !preview.contains("1 updated")
+                    || ["@", "Piano lesson","Sprint planning","Studio","https://","example.test"].iter().any(|s|preview.contains(s))
+                    || self.accounts.iter().any(|a|preview.contains(&a.id.to_string())||preview.contains(&a.label)){
+                    return Err("The diagnostic report included private fields or missed a connection.")
+                }
+                let path=self.profile.root.with_extension("report.txt");
+                // A visible report is frozen while other operations finish.
+                self.activity.changes.clear();
+                Message::FileSelected(FileKind::Report,Some(path))
+            }
+            42=>{
+                let path=self.profile.root.with_extension("report.txt");
+                let saved=std::fs::read_to_string(&path).map_err(|_|"Couldn’t reopen the diagnostic report.")?;
+                std::fs::remove_file(&path).map_err(|_|"Couldn’t remove the sample report.")?;
+                if saved!=self.activity.preview{return Err("The diagnostic report changed after review.")}
+                Message::Page(Page::Calendar)
+            }
+            43=>Message::Close,
+            44=>{
                 if self.prompt!=Some(Prompt::Choose){return Err("Closing should ask first.")}
                 Message::Answer(ContentDialogResult::Primary)
             }
-            42=>{
+            45=>{
                 if !tray::hidden()||self.profile.get::<Options>("windows.json")?.close!=CloseMode::Tray{return Err("Tray choice was not remembered.")}
                 let start=(Utc::now()+Span::minutes(4)).naive_utc();
                 let mut appointment=Event::new("Local reminder check",start,start+Span::minutes(45),"personal");
@@ -194,7 +219,7 @@ impl Daymark{
                 if self.due.len()!=1||self.check_alerts!=1{return Err("Hidden reminder did not dispatch exactly once.")}
                 Message::Dismiss(self.due[0].0.clone(),5)
             }
-            43=>{
+            46=>{
                 if !self.due.is_empty()||self.next_reminder.is_none()||!tray::hidden(){return Err("Hidden snooze was not scheduled.")}
                 tray::show();Message::Page(Page::Calendar)
             }

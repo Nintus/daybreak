@@ -1,12 +1,13 @@
 use crate::{network::Web,platform,store::Profile};
-use chrono::{DateTime,Utc};
+use chrono::Utc;
+use daymark_calendar::sync::{Changes, Failure};
 use daymark_calendar::{oauth::{self,Registration},sync::{self,Account,Provider,Problem,Transport,SyncPlan,Source,Result}};
 use serde::{Serialize,Deserialize};
 use std::{collections::BTreeSet,fs,sync::{Arc,atomic::AtomicBool}};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
-pub const INTERVAL:i64=15;
+pub use daymark_calendar::sync::INTERVAL_MINUTES as INTERVAL;
 pub type Selection=BTreeSet<String>;
 #[derive(Serialize,Deserialize)]
 struct Token { client:String,value:String }
@@ -15,6 +16,7 @@ impl Drop for Token{fn drop(&mut self){self.value.zeroize();}}
 struct Cache {version:u32,account:Account}
 
 fn token_file(id:Uuid)->String{format!("{id}.key")}
+fn failure_file(id:Uuid)->String{format!("{id}.retry")}
 fn cache_file(id:Uuid)->String{format!("{id}.calendar")}
 fn app_file(p:Provider)->&'static str{match p{Provider::Google=>"google.client",Provider::Microsoft=>"microsoft.client"}}
 pub fn registered(profile:&Profile,p:Provider)->bool{
@@ -53,16 +55,26 @@ pub fn load(profile:&Profile)->(Vec<Arc<Account>>,Vec<Uuid>,bool){
 }
 
 pub fn disconnect(profile:&Profile,id:Uuid)->Result<()>{
+    profile.remove_private(&failure_file(id))?;
     profile.remove_private(&token_file(id))?;
     profile.remove_private(&cache_file(id))
 }
-pub fn retry_after(now:DateTime<Utc>,problem:&Problem)->DateTime<Utc>{
-    match problem{
-        Problem::Busy(wait)=>now.checked_add_signed(chrono::Duration::seconds(wait.as_secs().min(i32::MAX as u64) as i64))
-            .unwrap_or(DateTime::<Utc>::MAX_UTC),
-        Problem::SignIn|Problem::Permission|Problem::Registration|Problem::Selection|Problem::WrongAccount=>DateTime::<Utc>::MAX_UTC,
-        _=>now+chrono::Duration::minutes(INTERVAL),
+/// Keep retry state separate from completed data. An interruption during a
+/// failed request must never replace the previous complete download.
+pub fn store_failure(profile:&Profile,id:Uuid,failure:Option<&Failure>)->Result<()>{
+    let path=failure_file(id);
+    if let Some(failure)=failure{
+        profile.save_private(&path,failure)
+    }else{
+        profile.remove_private(&path)
     }
+}
+pub fn load_failure(profile:&Profile,account:&Account)->Option<Failure>{
+    let failure=profile.load_private::<Failure>(&failure_file(account.id)).ok()?;
+    (failure.last_attempt>=account.refreshed&&failure.attempts>0).then_some(failure)
+}
+pub fn registration_matches(profile:&Profile,id:Uuid,client:&Registration)->bool{
+    profile.load_private::<Token>(&token_file(id)).is_ok_and(|token|token.client==client.client_id)
 }
 #[derive(Clone)]
 pub enum Action {
@@ -82,7 +94,7 @@ impl Action {
 }
 
 #[derive(Clone)]
-pub enum Outcome{ Synced(Arc<Account>),Catalog(Uuid,Vec<Source>),Review(Uuid,Vec<Source>) }
+pub enum Outcome{ Synced(Arc<Account>,Changes),Catalog(Uuid,Vec<Source>),Review(Uuid,Vec<Source>) }
 
 pub fn run(profile:&Profile,action:Action,stop:Arc<AtomicBool>,report:impl Fn(String))->Result<Outcome>{
     if profile.demo{
@@ -109,7 +121,7 @@ pub fn run(profile:&Profile,action:Action,stop:Arc<AtomicBool>,report:impl Fn(St
             let id=a.id;
             let key=token_file(id);
             let token:Token=profile.load_private(&key).map_err(|_|Problem::SignIn)?;
-            if token.client!=client.client_id{return Err(Problem::Registration)}
+            if token.client!=client.client_id{return Err(Problem::SignIn)}
             let grant=oauth::refresh(&transport,provider,&client,&token.value)?;
             // A rotated refresh token must survive a cancelled or failed event download.
             if token.value!=*grant.refresh{
@@ -159,10 +171,16 @@ fn download(profile:&Profile,transport:&impl Transport,bearer:&str,action:Action
         }
         return Ok(Outcome::Review(id,sources))
     }
-    let account=result?;
+    let mut account=result?;
+    let old=match &action{
+        Action::Refresh(a,_)|Action::Reconnect(a)=>Some(a.as_ref()),
+        _=>None,
+    };
+    let changes=Changes::between(old,&account);
     transport.check()?;
+    account.refreshed=Utc::now();
     report("Saving the completed download…".into());
-    commit(profile,account,key).map(Outcome::Synced)
+    commit(profile,account,key).map(|a|Outcome::Synced(a,changes))
 }
 fn commit(profile:&Profile,account:Account,token:Option<Token>)->Result<Arc<Account>>{
     let id=account.id;

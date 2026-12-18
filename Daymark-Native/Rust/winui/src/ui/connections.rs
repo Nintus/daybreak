@@ -27,7 +27,7 @@ fn setup(app:&Daymark,ctx:Ctx<'_>,p:Palette,provider:Provider)->View{
     let google=provider==Provider::Google;
     let ready=registered(&app.profile,provider);
     let connected=app.accounts.iter().any(|a|a.provider==provider);
-    let can_change=!app.profile.demo && app.job.is_none() && !connected;
+    let can_change=!app.profile.demo && app.job.is_none();
     let mut items=progress(app,ctx,p);
     if app.profile.demo{items.push(body("These instructions are available in the sample. Open Daymark normally to connect a real account.",p).into());}
     items.push(body("This preview uses your own desktop application registration. Register once, then sign in with your browser. Keep all client files on your PC.",p).into());
@@ -51,12 +51,21 @@ fn setup(app:&Daymark,ctx:Ctx<'_>,p:Palette,provider:Provider)->View{
     if ready{items.push(strong("Registration saved on this PC",14.,p.main).into());}
     if let Some(login)=app.transfer.hint(provider){items.push(body(format!("Sign in with {login}. You can choose a different account in your browser."),p).into());}
     items.push(available(ctx,&format!("Connect {}",provider.name()),Msg::Connect(provider),p,ready&&app.job.is_none()&&!app.profile.demo).into());
-    if connected{items.push(body("Disconnect accounts using this registration before replacing it.",p).into());}
+    if connected&&!app.profile.demo{items.push(body("If your registration is missing or has changed, save the replacement here. Your downloads stay on this PC. You may need to reconnect each account.",p).into());}
     else if ready{items.push(subtle(ctx,"Remove registration…",Msg::Ask(Confirm::ForgetApp(provider))).is_enabled(can_change).into());}
     panel(ctx,p,&format!("Set up {}",provider.name()),Page::Accounts,items)
 }
 pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     if let Page::Setup(provider)=app.page{return setup(app,ctx,p,provider)}
+    if app.page==Page::Diagnostics{
+        let preview=Border::new().background(p.margin).corner_radius(8.).padding(16.)
+            .content(label(&app.activity.preview,14.,p.ink).text_wrapping(TextWrapping::Wrap));
+        return panel(ctx,p,"Sync diagnostics",Page::Accounts,vec![
+            body("This is the entire report. It includes counts and status, without names, event details, addresses, links, file paths or sign-in data. Nothing is sent.",p).into(),
+            preview.into(),
+            row(8.,(action(ctx,"Save report…",Msg::File(FileKind::Report),p),plain(ctx,"Refresh preview",Msg::Page(Page::Diagnostics)))).into()
+        ])
+    }
     let busy=app.job.is_some();
     let mut items=progress(app,ctx,p);
     if let Page::Choose(id)=app.page{
@@ -69,7 +78,7 @@ pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
             items.push(body("Daymark kept your last download. Apply and sync removes these calendars from this PC after the new download succeeds. Go back to keep your current copy.",p).into());
         }
         if app.selected.is_empty(){items.push(body("No calendars selected. Applying will leave this account connected with no downloaded appointments.",p).into());}
-        items.push(row(8.,(available(ctx,"Apply and sync",Msg::SaveSelection,p,!busy),plain(ctx,"Rediscover calendars",Msg::Discover(id)).is_enabled(!busy))).into());
+        items.push(row(8.,(available(ctx,"Apply and sync",Msg::SaveSelection,p,!busy&&app.provider_pause(id).is_none()),plain(ctx,"Rediscover calendars",Msg::Discover(id)).is_enabled(!busy&&app.provider_pause(id).is_none()))).into());
         let counts=account.counts();
         for source in &app.sources{
             let source_id=source.id.clone();
@@ -97,6 +106,11 @@ pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     }
     items.push(body("Each successful update covers the past three months and the next fifteen months. A failed sync keeps the previous complete download.",p).into());
     }
+    let mut tools=vec![plain(ctx,"Preview sync report",Msg::Page(Page::Diagnostics)).into()];
+    if let Some(attempt)=&app.activity.last{
+        tools.push(body(attempt.summary(),p).into());
+    }
+    items.push(column(8.,tools).into());
     if !app.accounts.is_empty(){
         items.push(rule(p).into());
         items.push(row(18.,(strong(if app.profile.demo{"Sample accounts"}else{"Connected accounts"},18.,p.ink),plain(ctx,"Sync all",Msg::RefreshAll).is_enabled(!busy))).into());
@@ -107,16 +121,36 @@ pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
         items.push(body(format!("{} calendar{}   ·   {} appointment{}   ·   Last sync {}\n{} through {} UTC",
             account.selected.len(),if account.selected.len()==1{""}else{"s"},account.events.len(),if account.events.len()==1{""}else{"s"},account.refreshed.with_timezone(&app.display).format("%b %-d, %H:%M"),
             account.start.format("%b %-d, %Y"),(account.end-Span::days(1)).format("%b %-d, %Y")),p).into());
-        if let Some(error)=app.issues.get(&id){
-            let mut problem=error.message();
-            if let Some(at)=app.next_attempt(id){problem.push_str(&format!(" Next check {}.",at.format("%b %-d at %H:%M")));}
-            items.push(label(problem,14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
-            if matches!(error,Problem::SignIn){items.push(body("Reconnect with this account to keep its calendar choices and saved events.",p).into());}
+        if let Some(changes)=app.activity.changes.get(&id){
+            items.push(body(format!("Last download   ·   {}",changes.summary()),p).into());
         }
-        let mut buttons=vec![plain(ctx,"Sync now",Msg::Refresh(id)).is_enabled(!busy).into(),
+        let pause=app.provider_pause(id);
+        let ready=!busy&&pause.is_none();
+        if let Some(issue)=app.issues.get(&id){
+            let problem=match &issue.problem{
+                Problem::Busy(_)=>"The provider asked Daymark to slow down.".to_string(),
+                other=>other.message(),
+            };
+            items.push(label(problem,14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
+            if matches!(issue.problem,Problem::SignIn){
+                items.push(body("Reconnect with the original account to keep its calendar choices and saved events.",p).into());
+            }
+            if matches!(issue.problem,Problem::Registration){
+                items.push(plain(ctx,"Review registration",Msg::Page(Page::Setup(account.provider))).into());
+            }
+        }
+        if let Some(at)=pause{
+            items.push(body(format!("Sync available after {}.",at.format("%b %-d at %H:%M:%S")),p).into());
+        }
+        if let Some(at)=app.next_attempt(id){
+            let next=if at<=app.now{"Waiting for the next check".to_string()}
+                else{format!("Next check around {} at {}",at.format("%b %-d"),app.clock(at.time()))};
+            items.push(body(next,p).into());
+        }
+        let mut buttons=vec![plain(ctx,"Sync now",Msg::Refresh(id)).is_enabled(ready).into(),
             plain(ctx,if app.pending_sources.contains_key(&id){"Review calendars"}else{"Choose calendars"},Msg::Choose(id)).is_enabled(!busy).into()];
         if !app.profile.demo&&account.primary().is_some(){
-            buttons.push(plain(ctx,"Reconnect",Msg::Reconnect(id)).is_enabled(!busy).into());
+            buttons.push(plain(ctx,"Reconnect",Msg::Reconnect(id)).is_enabled(ready).into());
         }
         buttons.push(subtle(ctx,"Disconnect…",Msg::Ask(Confirm::Disconnect(id))).is_enabled(!busy).into());
         items.push(row(8.,buttons).into());

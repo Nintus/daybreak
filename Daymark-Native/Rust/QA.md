@@ -16,7 +16,7 @@ The development machine runs Windows 11 x64 with Windows App Runtime 2.x. The op
 ## Reproduce the checks
 
 1. Keep the original app and backup. Open the extracted folder and run `.\Daymark.exe --test-calendar`. This profile persists independently of the regular profile. Try **Settings → Getting started**.
-2. Choose **Accounts**. Try both samples. Select a second calendar and sync. Open a meeting. Check that the provider copy has no edit or delete action. Hide and show it in the sidebar. Use **Sync now** to move a sample meeting.
+2. Choose **Accounts**. Try both samples. Select a second calendar and sync. Open a meeting. Check that the provider copy has no edit or delete action. Hide and show it in the sidebar. Use **Sync now** to move a sample meeting. Check **Last download** and open **Preview sync report**. Save the report and compare it with the preview. It should contain counts and status without names, addresses, event details or links.
 3. In Week, create a local repeating event. Change a single occurrence, undo and redo. Create a task with an estimate and schedule a free slot. Choose a calendar set. Save a local profile and review the restore counts. Undo the restore.
 4. Set **When I close Daymark** to ask. Leave a draft open, close the window and cancel. Try the tray, relaunch with the same switch, check the draft and quit from Settings.
 5. Developers can run `cargo test --locked --workspace --no-fail-fast`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` from the Rust workspace. Test the sibling Engine with `cargo test --manifest-path ../Engine/Cargo.toml --locked`.
@@ -24,15 +24,15 @@ The development machine runs Windows 11 x64 with Windows App Runtime 2.x. The op
 
 ## Performance on the development PC
 
-Two optimized runs with 10,000 synthetic appointments, motion enabled and rapid paging on this PC produced the following measurements. Run `Start-Process .\Daymark.exe -ArgumentList '--benchmark' -RedirectStandardOutput .\benchmark.json -Wait` for a fresh measurement. It takes about 2½ minutes and uses a disposable profile.
+Three optimized runs with 10,000 synthetic appointments, motion enabled and rapid paging on this PC produced the following measurements. Run `Start-Process .\Daymark.exe -ArgumentList '--benchmark' -RedirectStandardOutput .\benchmark.json -Wait` for a fresh measurement. It takes about 2½ minutes and uses a disposable profile.
 
-| Measurement | Run 14 | Run 15 |
-| --- | ---: | ---: |
-| First window callback | 309 ms | 327 ms |
-| Week page, median | 17.15 ms | 17.73 ms |
-| Visible idle, one logical core | 0.05% | 0.00% |
-| Tray idle, one logical core | 0.00% | 0.05% |
-| Private memory while visible | 165.3 MiB | 173.4 MiB |
+| Measurement | Run 14 | Run 15 | Run 16, packaged |
+| --- | ---: | ---: | ---: |
+| First window callback | 309 ms | 327 ms | 465 ms |
+| Week page, median | 17.15 ms | 17.73 ms | 26.78 ms |
+| Visible idle, one logical core | 0.05% | 0.00% | 0.02% |
+| Tray idle, one logical core | 0.00% | 0.05% | 0.02% |
+| Private memory while visible | 165.3 MiB | 173.4 MiB | 167.3 MiB |
 
 First callback includes the calendar load after the fixture was created. Page time ends at the next dispatcher callback. These measurements do not measure pixels on screen. The earlier WPF harness used different boundaries. Each idle interval lasts about 65 seconds. Windows rounds small CPU samples. An earlier build sometimes stayed above 12% of a core after rapid paging. Moving dynamic fills out of animated button backgrounds resolved that symptom in these runs. Memory and live sync still warrant profiling on other devices.
 

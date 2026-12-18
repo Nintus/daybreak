@@ -168,6 +168,7 @@ fn task_editor(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
 fn confirm(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
     let Some(confirm)=&app.confirm else{return Border::new().into()};
     let (title,details,ok)=match confirm{
+        Confirm::Registration(provider,_)=>("Replace desktop registration?",format!("Save new {} application details on this PC. Your downloaded calendars and selections stay available. Accounts using a different client ID will need to reconnect with the same sign-in before updating. No online calendars will change.",provider.name()),"Save registration"),
         Confirm::Profile(archive)=>("Restore local profile?",archive.review(app),"Restore profile"),
         Confirm::Recover(doc)=>("Recover from this save?",format!("Use {} calendars, {} event records and {} tasks. Any unreadable original will first be copied to the recovery folder. Connected calendars are unchanged.",doc.calendars.len(),doc.events.len(),doc.tasks.len()),"Recover calendar"),
         Confirm::ApplyImport(review)=>("Review your import",review.details(),"Import selected"),

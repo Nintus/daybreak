@@ -1,9 +1,60 @@
 use super::*;
 
+use activity::{Attempt, Batch, Operation};
+use daymark_calendar::sync::{Failure, refresh_due};
+
 impl Daymark{
+    fn due(&self,account:&Account,now:Instant<Utc>)->Option<Instant<Utc>>{
+        let planned=refresh_due(account,self.issues.get(&account.id),now)?;
+        Some(self.activity.deferred.get(&account.id).copied().unwrap_or(planned).max(planned))
+    }
     pub fn next_attempt(&self,id:Uuid)->Option<Instant<Tz>>{
         if !self.options.sync||self.paused.is_some(){return None}
-        self.next.get(&id).filter(|t|**t!=Instant::<Utc>::MAX_UTC&&**t>Utc::now()).map(|d|d.with_timezone(&self.display))
+        self.due(self.account(id)?,Utc::now()).map(|d|d.with_timezone(&self.display))
+    }
+    pub fn provider_pause(&self,id:Uuid)->Option<Instant<Tz>>{
+        self.issues.get(&id)?.blocked_until(Utc::now()).map(|d|d.with_timezone(&self.display))
+    }
+    fn failure(&mut self,id:Uuid,problem:Problem){
+        let failure=Failure::after(self.issues.get(&id),problem,Utc::now());
+        if accounts::store_failure(&self.profile,id,Some(&failure)).is_err(){
+            self.error("Couldn’t remember the sync pause after restart. Your calendar download is unchanged.");
+        }
+        self.issues.insert(id,failure);
+    }
+    pub(super) fn review_registration(&mut self,provider:Provider,client:Registration)->Check<()>{
+        if self.profile.demo{return Err("Open your regular profile to set up a real account.")}
+        if self.job.is_some(){return Err("Finish the active sync first.")}
+        client.check(provider).map_err(|_|"Check the desktop application ID. For Microsoft, use the ID without braces.")?;
+        if self.accounts.iter().any(|a|a.provider==provider)||accounts::registered(&self.profile,provider){
+            self.ask(Confirm::Registration(provider,Arc::new(client)));
+            Ok(())
+        }else{self.save_registration(provider,&client)}
+    }
+    pub(super) fn save_registration(&mut self,provider:Provider,client:&Registration)->Check<()>{
+        if self.job.is_some(){return Err("Finish the active sync first.")}
+        accounts::configure(&self.profile,provider,client).map_err(|_|"Couldn’t save the protected registration.")?;
+        self.client.clear();
+        let affected:Vec<_>=self.accounts.iter().filter(|a|a.provider==provider).map(|a|a.id).collect();
+        let mut reconnect=0;
+        for &id in &affected{
+            if !accounts::registration_matches(&self.profile,id,client){
+                self.failure(id,Problem::SignIn);
+                reconnect+=1;
+            }else if self.issues.get(&id).is_some_and(|f|matches!(f.problem,Problem::Registration|Problem::SignIn)){
+                self.issues.remove(&id);
+                let _=accounts::store_failure(&self.profile,id,None);
+            }
+        }
+        if affected.is_empty(){
+            self.info(format!("{} registration saved. Connect when you’re ready.",provider.name()));
+        }else{
+            self.navigate(Page::Accounts);
+            self.info(if reconnect>0{
+                "Registration saved. Reconnect the affected accounts to resume sync. Your saved calendars are still here."
+            }else{"Registration saved. Choose Sync now to check the connection."});
+        }
+        Ok(())
     }
     pub fn account(&self,id:Uuid)->Option<&Arc<Account>>{self.accounts.iter().find(|a|a.id==id)}
     pub(super) fn launch(&mut self,ctx:&ComponentContext<Self>,action:Action,interactive:bool){
@@ -15,16 +66,16 @@ impl Daymark{
         if self.profile.demo&&action.id().is_none()&&self.accounts.iter().any(|a|a.provider==action.provider()){
             self.info("This sample account is already connected. Choose Sync now to refresh it.");return
         }
-        if let Some(id)=action.id()
-            && matches!(self.issues.get(&id),Some(Problem::Busy(_))) && self.next.get(&id).is_some_and(|d|*d>Utc::now()){
-            self.error(format!("The provider requested a pause. Retry after {}.",self.next[&id].with_timezone(&self.display).format("%b %-d, %H:%M")));
+        if let Some(id)=action.id() && let Some(retry)=self.provider_pause(id){
+            self.error(format!("The provider requested a pause. Retry after {}.",retry.format("%b %-d, %H:%M:%S")));
             return
         }
         let tag=Uuid::new_v4();
         let cancel=Arc::new(AtomicBool::new(false));
         let stop=Arc::clone(&cancel);
         let text=if self.profile.demo{format!("Loading {} sample…",action.provider().name())}else{match action{Action::Connect(_)|Action::SignIn(..)|Action::Reconnect(_)=>format!("Complete {} sign-in in your browser…",action.provider().name()),_=>format!("Contacting {}…",action.provider().name())}};
-        self.job=Some(Job{tag,cancel,text,interactive});
+        self.job=Some(Job{tag,cancel,text,interactive,started:std::time::Instant::now(),
+            provider:action.provider(),operation:Operation::for_action(&action)});
         let profile=self.profile.clone();
         let completion=ctx.completion();
         let _task=ctx.spawn_background(move|_|{
@@ -43,23 +94,42 @@ impl Daymark{
             if self.paused.is_some(){return}
         }
         let now=Utc::now();
+        let mut skipped=0;
         for a in &self.accounts{
-            let retry=self.next.get(&a.id).copied().unwrap_or(a.refreshed+Span::minutes(accounts::INTERVAL));
-            if !manual && (a.selected.is_empty() || retry>now) { continue }
-            if manual && retry>now && matches!(self.issues.get(&a.id),Some(Problem::Busy(_))){continue}
+            if !manual && self.due(a,now).is_none_or(|at|at>now){continue}
+            if self.provider_pause(a.id).is_some(){skipped+=1;continue}
             self.queue.push_back(Action::Refresh(a.clone(),a.selected.clone()));
         }
-        if let Some(action)=self.queue.pop_front(){self.launch(ctx,action,manual)}
-        else if manual{self.info("No connections are ready to refresh.")}
+        if let Some(action)=self.queue.pop_front(){
+            if manual && (!self.queue.is_empty()||skipped>0){
+                self.activity.batch=Some(Batch{skipped,..Default::default()});
+            }
+            self.launch(ctx,action,manual)
+        }else if manual{
+            self.info(if skipped>0{"The providers requested a pause. Check Accounts for retry times."}else{"No connections are ready to refresh."})
+        }
     }
     fn finish(&mut self,ctx:&ComponentContext<Self>,tag:Uuid,id:Option<Uuid>,result:Result<Arc<Outcome>,Problem>){
         if self.job.as_ref().is_none_or(|job|job.tag!=tag){return}
-        let manual=self.job.take().is_some_and(|job|job.interactive);
+        let Some(job)=self.job.take()else{return};
+        let manual=job.interactive;
+        let problem=match &result{
+            Ok(result) if matches!(&**result,Outcome::Review(..))=>Some(Problem::Selection),
+            Err(problem)=>Some(problem.clone()),
+            _=>None,
+        };
+        if let Some(batch)=&mut self.activity.batch{
+            if problem.is_some(){batch.failed+=1;}else{batch.complete+=1;}
+        }
+        self.activity.last=Some(Attempt{provider:job.provider,operation:job.operation,manual,duration:job.started.elapsed(),problem});
         match result {
             Ok(done)=>match &*done{
-                Outcome::Synced(account)=>{
+                Outcome::Synced(account,changes)=>{
                     let id=account.id;
-                    self.next.remove(&id);self.issues.remove(&id);self.pending_sources.remove(&id);
+                    self.activity.deferred.remove(&id);
+                    self.activity.changes.insert(id,*changes);
+                    self.issues.remove(&id);self.pending_sources.remove(&id);
+                    let _=accounts::store_failure(&self.profile,id,None);
                     if let Some(previous)=self.accounts.iter_mut().find(|c|c.id==id){*previous=account.clone();}
                     else{self.accounts.push(account.clone());}
                     if self.page==Page::Details&&let Some(selected)=&self.current&&selected.calendar_id.starts_with("remote-"){
@@ -81,8 +151,7 @@ impl Daymark{
                 Outcome::Catalog(id,sources)|Outcome::Review(id,sources)=>{
                     let missing=matches!(&*done,Outcome::Review(..));
                     if missing{
-                        self.issues.insert(*id,Problem::Selection);
-                        self.next.insert(*id,Instant::<Utc>::MAX_UTC);
+                        self.failure(*id,Problem::Selection);
                         self.pending_sources.insert(*id,sources.clone());
                     }
                     if self.page==Page::Choose(*id)||(missing&&manual&&self.page==Page::Accounts){
@@ -95,14 +164,24 @@ impl Daymark{
                 }
             },
             Err(problem)=>{
-                if let Some(id)=id&&!matches!(problem,Problem::Declined){
-                    self.next.insert(id,accounts::retry_after(Utc::now(),&problem));
-                    if problem!=Problem::Cancelled{self.issues.insert(id,problem.clone());}
+                if let Some(id)=id{
+                    match problem{
+                        Problem::Cancelled|Problem::Declined=>{
+                            self.activity.deferred.insert(id,Utc::now()+Span::minutes(accounts::INTERVAL));
+                        }
+                        // A rejected alternate login must not disable a working download.
+                        Problem::WrongAccount if job.operation==Operation::Reconnect=>{}
+                        _=>self.failure(id,problem.clone()),
+                    }
                 }
                 if manual{self.error(problem.message())}
             }
         }
         if let Some(action)=self.queue.pop_front(){self.launch(ctx,action,manual);}
+        else if let Some(batch)=self.activity.batch.take(){
+            let text=format!("{} updated, {} need attention, {} paused. See Accounts for details.",batch.complete,batch.failed,batch.skipped);
+            if batch.failed>0{self.error(text)}else{self.info(text)}
+        }
     }
     fn choose_calendars(&mut self,id:Uuid){
         if let Some(a)=self.account(id).cloned(){
@@ -130,8 +209,7 @@ impl Daymark{
             Configure(provider)=>{
                 if self.job.is_some(){return Err("Finish the active request first.")}
                 let app=Registration{client_id:self.client.trim().into(),client_secret:String::new()};
-                accounts::configure(&self.profile,provider,&app).map_err(|_|"Check the Microsoft desktop application ID. Use a GUID without braces.")?;
-                self.client.clear();self.info("Registration saved. Connect to sign in with Microsoft.");
+                self.review_registration(provider,app)?;
             }
             Meeting(id,kind)=>{
                 if self.profile.demo{return Err("Sample links are for preview only.")}
@@ -159,6 +237,7 @@ impl Daymark{
             Progress(tag,text)=>if let Some(job)=self.job.as_mut()&&job.tag==tag&&!job.cancel.load(Ordering::Acquire){job.text=text;},
             Cancel=>{
                 self.queue.clear();
+                self.activity.batch=None;
                 if let Some(job)=&mut self.job{
                     job.cancel.store(true,Ordering::Release);job.text="Stopping after the current request…".into();
                 }

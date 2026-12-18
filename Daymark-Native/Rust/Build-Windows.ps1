@@ -4,6 +4,8 @@
 param(
     [string]$Output = (Join-Path $PSScriptRoot '../../artifacts/daymark-winui'),
     [string]$Commit = '',
+    # Repackage an already tested local executable without compiling it again.
+    [string]$ExistingExecutable = '',
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -14,10 +16,14 @@ if (Test-Path -LiteralPath $Output) {
     }
 }
 if ($Commit -and $Commit -notmatch '^[0-9a-fA-F]{7,64}$') { throw "Expected a Git revision." }
+if ($ExistingExecutable) {
+    if ($Commit) { throw 'The previous build has no verified revision. Omit -Commit when repackaging.' }
+    $ExistingExecutable = (Resolve-Path -LiteralPath $ExistingExecutable).Path
+}
 $oldCommit = $env:DAYMARK_COMMIT
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    if (!$Commit) {
+    if (!$Commit -and !$ExistingExecutable) {
         $revision = git rev-parse HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Pass the source revision with -Commit.' }
         $Commit = $revision.Trim()
@@ -27,13 +33,45 @@ try {
     if ($hostInfo -notmatch '^x86_64-pc-windows-(msvc|gnu)$') { throw 'Use a Windows x64 Rust toolchain.' }
     $flags = @('--locked')
     if ($Offline) { $flags += '--offline' }
-    cargo build @flags --release -p daymark-winui
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build Daymark.' }
     $raw = cargo metadata @flags --format-version 1 --filter-platform $hostInfo
     if ($LASTEXITCODE -ne 0) { throw 'Missing dependency metadata.' }
     $metadata = $raw | ConvertFrom-Json
-    $exe = Join-Path $metadata.target_directory 'release/daymark-winui.exe'
+    $package = $metadata.packages | Where-Object name -eq 'daymark-winui'
+    if (!$ExistingExecutable) {
+        # Only the packaged binary needs resources. A plain Cargo build can
+        # run the UI and tests without any Windows resource compiler.
+        if ($package.version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:[-+].+)?$') { throw 'Unexpected package version.' }
+        $numeric = "$($Matches[1]), $($Matches[2]), $($Matches[3]), 0"
+        $dir = Join-Path $metadata.target_directory 'daymark-resources'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $icon = (Resolve-Path -LiteralPath '../Windows/Assets/Daymark.ico').Path.Replace('\','/')
+        $template = Get-Content -LiteralPath 'winui/assets/Daymark.rc' -Raw -Encoding utf8
+        $rc = $template.Replace('DAYMARK_NUMERIC_VERSION',$numeric).Replace('DAYMARK_PACKAGE_VERSION',$package.version).Replace('DAYMARK_ICON_PATH',$icon)
+        $source = Join-Path $dir 'daymark.rc'
+        [IO.File]::WriteAllText($source, $rc, [Text.UTF8Encoding]::new($false))
+        if ($hostInfo.EndsWith('-gnu')) {
+            $resource = Join-Path $dir 'daymark.o'
+            # All substitutions were made above. No C headers or C compiler needed.
+            $intermediate = Join-Path $dir 'daymark.res'
+            llvm-rc.exe /no-preprocess /C 65001 /FO $intermediate $source
+            if ($LASTEXITCODE -ne 0) { throw 'Could not compile the resource template.' }
+            llvm-cvtres.exe /MACHINE:X64 /TIMESTAMP:0 "/OUT:$resource" $intermediate
+        } else {
+            $resource = Join-Path $dir 'daymark.res'
+            $compiler = (Get-Command 'rc.exe' -ErrorAction SilentlyContinue).Source
+            if (!$compiler) { throw 'Open Developer PowerShell with the Windows SDK installed.' }
+            & $compiler /nologo /fo $resource $source
+        }
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile the Windows resources.' }
+        cargo rustc @flags --release -p daymark-winui --bin daymark-winui -- "-Clink-arg=$resource"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build Daymark.' }
+    }
+    $exe = if ($ExistingExecutable) { $ExistingExecutable } else { Join-Path $metadata.target_directory 'release/daymark-winui.exe' }
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Release executable missing.' }
+    $info = (Get-Item -LiteralPath $exe).VersionInfo
+    if ($info.OriginalFilename -ne 'Daymark.exe' -or $info.ProductName -ne 'Daymark' -or $info.ProductVersion -ne $package.version) {
+        throw 'The executable needs Daymark resources matching this workspace version.'
+    }
     $licenses = Join-Path $Output 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
     Copy-Item -LiteralPath $exe -Destination (Join-Path $Output 'Daymark.exe')
@@ -58,10 +96,10 @@ try {
         foreach ($file in $notices) { Copy-Item -LiteralPath $file.FullName -Destination $dir }
     }
     $index | Set-Content -Encoding utf8 -LiteralPath (Join-Path $licenses 'DEPENDENCIES.md')
-    $package = $metadata.packages | Where-Object name -eq 'daymark-winui'
     [ordered]@{
         version = $package.version
-        revision = $Commit
+        revision = if ($ExistingExecutable) { $null } else { $Commit }
+        repackaged = [bool]$ExistingExecutable
         target = $hostInfo
         toolchain = (rustc --version).Trim()
         runtime = 'Microsoft.WindowsAppRuntime.2 x64 >= 2.6.4'

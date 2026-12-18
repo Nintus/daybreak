@@ -133,6 +133,23 @@ fn reject_floating_provider_times_and_ambiguous_or_skipped_clocks(){
     assert_eq!(page.run(Provider::Google,None),Err(Problem::TimeZone));
 }
 #[test]
+fn google_named_wall_times_include_distinct_arrival_zones_and_dst_edges(){
+    let parse = |from:&str, zone:&str| {
+        let event=json!({"id":"ride",
+            "start":{"dateTime":from,"timeZone":zone},
+            "end":{"dateTime":"2026-12-16T13:00:00","timeZone":"America/New_York"}});
+        Script::new(vec![google_list(),json!({"items":[event]})]).run(Provider::Google,None)
+    };
+    let events=parse("2026-12-16T09:00:00","America/Chicago").unwrap().events;
+    assert_eq!(events[0].start_utc.unwrap().to_rfc3339(),"2026-12-16T15:00:00+00:00");
+    assert_eq!(events[0].end_utc.unwrap().to_rfc3339(),"2026-12-16T18:00:00+00:00");
+    assert_eq!(events[0].end.to_string(),"2026-12-16 12:00:00");
+    for at in ["2026-03-08T02:30:00","2026-11-01T01:15:00"]{
+        assert_eq!(parse(at,"America/Chicago"),Err(Problem::TimeZone));
+    }
+    assert_eq!(parse("2026-12-16T09:00:00","Unknown/Local"),Err(Problem::TimeZone));
+}
+#[test]
 fn refresh_rotation_and_missing_refresh_token(){
     let ms=Registration{client_id:Uuid::new_v4().to_string(),client_secret:String::new()};
     let google=Registration::google_file(br#"{"installed":{"client_id":"example.apps.googleusercontent.com","client_secret":"test"}}"#).unwrap();
@@ -368,4 +385,54 @@ fn instant_markers_survive_sync_midnight_layout_search_and_free_time(){
         let mut local=items[0].clone();local.calendar_id="personal".into();
         assert!(local.validate().is_err());
     }
+}
+#[test]
+fn retry_budget_is_separate_from_a_provider_pause_and_user_action() {
+    let mut account = google_cache();
+    let now = account.refreshed;
+    let mut previous = None;
+    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
+        let retry = Failure::after(previous.as_ref(), Problem::Network, now);
+        assert_eq!(retry.automatic, Some(now + chrono::Duration::minutes(minutes)));
+        assert!(retry.blocked_until(now).is_none());
+        previous = Some(retry);
+    }
+    let busy = Failure::after(previous.as_ref(), Problem::Busy(Duration::from_secs(4200)), now);
+    let resume = now + chrono::Duration::minutes(70);
+    assert_eq!(busy.automatic, Some(resume));
+    assert_eq!(busy.blocked_until(now), Some(resume));
+    assert_eq!(busy.blocked_until(resume), None);
+    let saved = serde_json::to_vec(&busy).unwrap();
+    assert_eq!(serde_json::from_slice::<Failure>(&saved).unwrap(), busy);
+    for problem in [Problem::SignIn, Problem::Registration, Problem::Permission, Problem::Selection,
+                    Problem::Limit, Problem::WrongAccount, Problem::Declined] {
+        let pause = Failure::after(Some(&busy), problem, resume);
+        assert_eq!(refresh_due(&account, Some(&pause), resume), None);
+        assert!(pause.blocked_until(resume).is_none());
+        assert_eq!(Failure::after(Some(&pause), Problem::Timeout, resume).attempts, 1);
+    }
+    assert_eq!(refresh_due(&account, None, now), Some(now + chrono::Duration::minutes(15)));
+    let corrected = now - chrono::Duration::hours(2);
+    assert_eq!(refresh_due(&account, None, corrected), Some(corrected));
+    account.selected.clear();
+    assert_eq!(refresh_due(&account, None, resume), None);
+}
+
+#[test]
+fn device_changes_match_stable_ids_instead_of_event_order() {
+    let old = google_cache();
+    assert!(old.events.len() >= 2);
+    let mut updated = old.clone();
+    updated.events.reverse();
+    assert_eq!(Changes::between(Some(&old), &updated), Changes::default());
+    let mut replacement = updated.events.pop().unwrap();
+    replacement.id = Uuid::new_v4();
+    updated.events[0].location.push_str(" updated");
+    updated.events.push(replacement);
+    let changes = Changes::between(Some(&old), &updated);
+    assert_eq!(changes, Changes {added: 1, updated: 1, removed: 1});
+    assert_eq!(Changes::between(None, &old).added, old.events.len());
+    assert_eq!(changes.summary(), "1 added, 1 updated, 1 removed from this PC");
+    updated.id = Uuid::new_v4();
+    assert_eq!(Changes::between(Some(&old), &updated).added, updated.events.len());
 }

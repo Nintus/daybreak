@@ -58,17 +58,18 @@ pub fn protect(bytes:&[u8],encrypt:bool)->Result<Zeroizing<Vec<u8>>> {
 }
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub enum FileKind { Google, ReadBackup, SaveBackup, ReadProfile, SaveProfile, ReadIcs, SaveIcs }
+pub enum FileKind { Report, Google, ReadBackup, SaveBackup, ReadProfile, SaveProfile, ReadIcs, SaveIcs }
 pub fn file_dialog(kind:FileKind,hwnd:HWND)->Option<PathBuf>{
-    let save=matches!(kind,FileKind::SaveBackup|FileKind::SaveProfile|FileKind::SaveIcs);
+    let report=kind==FileKind::Report;
+    let save=matches!(kind,FileKind::Report|FileKind::SaveBackup|FileKind::SaveProfile|FileKind::SaveIcs);
     let ics=matches!(kind,FileKind::ReadIcs|FileKind::SaveIcs);
     let profile=matches!(kind,FileKind::ReadProfile|FileKind::SaveProfile);
-    let title=wide(match kind{FileKind::ReadProfile=>"Review Daymark local profile",FileKind::SaveProfile=>"Save Daymark local profile",FileKind::Google=>"Choose a Google desktop client JSON",FileKind::ReadBackup=>"Open a Daymark backup",FileKind::SaveBackup=>"Save local calendar backup",FileKind::ReadIcs=>"Import calendar events",FileKind::SaveIcs=>"Export local calendar events"});
-    let filter=wide(if ics{"iCalendar files\0*.ics\0"}else{"JSON files\0*.json\0"});
-    let ext=wide(if ics{"ics"}else{"json"});
+    let title=wide(match kind{FileKind::Report=>"Save Daymark diagnostics",FileKind::ReadProfile=>"Review Daymark local profile",FileKind::SaveProfile=>"Save Daymark local profile",FileKind::Google=>"Choose a Google desktop client JSON",FileKind::ReadBackup=>"Open a Daymark backup",FileKind::SaveBackup=>"Save local calendar backup",FileKind::ReadIcs=>"Import calendar events",FileKind::SaveIcs=>"Export local calendar events"});
+    let filter=wide(if report{"Text files\0*.txt\0"}else if ics{"iCalendar files\0*.ics\0"}else{"JSON files\0*.json\0"});
+    let ext=wide(if report{"txt"}else if ics{"ics"}else{"json"});
     let mut filename=vec![0u16;32_768];
     if save{
-        let name=wide(if ics{"Daymark-events.ics"}else if profile{"Daymark-profile.json"}else{"Daymark-backup.json"});
+        let name=wide(if report{"Daymark-diagnostics.txt"}else if ics{"Daymark-events.ics"}else if profile{"Daymark-profile.json"}else{"Daymark-backup.json"});
         filename[..name.len()].copy_from_slice(&name);
     }
     let mut picker=OPENFILENAMEW{lStructSize:size_of::<OPENFILENAMEW>() as u32,

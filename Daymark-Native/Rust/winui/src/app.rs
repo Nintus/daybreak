@@ -8,6 +8,7 @@ use uuid::Uuid;
 use windows_reactor::*;
 
 mod connections;
+pub mod activity;
 pub mod filters;
 pub mod planning;
 pub mod navigation;
@@ -41,7 +42,7 @@ impl Boot{
 #[derive(Default,Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 pub enum Mode{Day,#[default] Week,WorkWeek,Multi,Month,Year,Agenda}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-pub enum Page{Welcome,Recovery,Calendar,Plan,Accounts,Setup(Provider),Choose(Uuid),Settings,Details,Move,Edit,Tasks,Calendars,Backup,Export,Migration,Search,Confirm,Jump,Quick,TaskEdit,Reminders}
+pub enum Page{Welcome,Recovery,Calendar,Plan,Accounts,Diagnostics,Setup(Provider),Choose(Uuid),Settings,Details,Move,Edit,Tasks,Calendars,Backup,Export,Migration,Search,Confirm,Jump,Quick,TaskEdit,Reminders}
 #[derive(Serialize,Deserialize,Clone,PartialEq,Eq,Default)]
 #[serde(default)]
 pub struct Set{
@@ -66,7 +67,7 @@ impl Default for Options{
 }
 #[derive(Clone)]
 pub enum Confirm {
-    Profile(Arc<backup::Archive>),Recover(Arc<Document>),ApplyImport(Arc<migration::Review>),ForgetLogin(daymark_calendar::migration::Identity),Disconnect(Uuid),ForgetApp(Provider),Delete(bool),Reset,Restore(Arc<Document>),Import(Arc<Document>,usize),DeleteTask(Uuid),DeleteSet(usize),DeleteCalendar(String),
+    Registration(Provider,Arc<Registration>),Profile(Arc<backup::Archive>),Recover(Arc<Document>),ApplyImport(Arc<migration::Review>),ForgetLogin(daymark_calendar::migration::Identity),Disconnect(Uuid),ForgetApp(Provider),Delete(bool),Reset,Restore(Arc<Document>),Import(Arc<Document>,usize),DeleteTask(Uuid),DeleteSet(usize),DeleteCalendar(String),
 }
 #[derive(Clone)]
 pub enum Message{
@@ -85,6 +86,7 @@ pub enum Message{
 }
 
 pub struct Job {
+    started:std::time::Instant,provider:Provider,operation:activity::Operation,
     tag:Uuid, pub cancel:Arc<AtomicBool>,pub text:String,pub interactive:bool,
 }
 impl Drop for Job{fn drop(&mut self){self.cancel.store(true,Ordering::Release);}}
@@ -96,7 +98,8 @@ pub struct Daymark{
     pub transfer:migration::ImportState,
     pub prompt:Option<Prompt>,pub hooked:bool,pub profile:Profile,pub library:Library,pub options:Options,pub accounts:Vec<Arc<Account>>,
     pub pending_sources:HashMap<Uuid,Vec<Source>>,
-    pub broken:Vec<Uuid>,pub issues:HashMap<Uuid,Problem>,next:HashMap<Uuid,Instant<Utc>>,
+    pub broken:Vec<Uuid>,pub issues:HashMap<Uuid,daymark_calendar::sync::Failure>,
+    pub activity:activity::Activity,
     pub paused:Option<&'static str>,
     queue:VecDeque<Action>,pub job:Option<Job>,pub sources:Vec<Source>,pub selected:Selection,pub client:String,
     pub display:Tz,pub date:Date,pub now:Instant<Tz>,pub mode:Mode,pub page:Page,pub previous:Page,
@@ -138,6 +141,7 @@ impl Component for Daymark {
         let library=Library::new(profile,Arc::clone(&input.document));
         let (accounts,broken,issue)=accounts::load(profile);
         if issue||!broken.is_empty(){warning="A protected account cache needs attention. See Accounts."}
+        let issues=accounts.iter().filter_map(|a|accounts::load_failure(profile,a).map(|f|(a.id,f))).collect();
         let transfer=migration::ImportState::load(profile);
         if transfer.damaged{warning="An imported sign-in list needs attention. See Accounts."}
         let reminders=profile.get("reminders.json").unwrap_or_default();
@@ -150,7 +154,7 @@ impl Component for Daymark {
             checking:input.check,check_waits:0,check_alerts:0,renders:std::cell::Cell::new(0),
             benchmark:input.benchmark.map(|start|benchmark::Run::new(start,date)),
             plan:Default::default(),tasks:Default::default(),filters:filters::Filters::new(date),export:filters::Filters::new(date),total_hits:0,
-            paused:None,recovery:input.recovery,available_backup,transfer,prompt:None,hooked:false,profile:profile.clone(),library,accounts,broken,pending_sources:Default::default(),issues:Default::default(),next:Default::default(),queue:Default::default(),
+            paused:None,recovery:input.recovery,available_backup,transfer,prompt:None,hooked:false,profile:profile.clone(),library,accounts,broken,pending_sources:Default::default(),issues,activity:Default::default(),queue:Default::default(),
             job:None,sources:vec![],selected:Selection::new(),client:String::new(),display,date,now:Utc::now().with_timezone(&display),
             mode:options.mode,page,previous:Page::Calendar,
             scheme:ColorScheme::Light,size:WindowSize{width:1320.,height:836.},
@@ -332,6 +336,8 @@ impl Daymark{
         if self.page!=page{self.notice.clear();self.failed=false;self.drag.stop();self.preview=None;}
         if self.page==Page::Welcome&&page!=Page::Welcome&&self.profile.put("started.json",&true).is_err(){self.error("Couldn’t remember your starting choice.");}
         if !matches!(page,Page::Search|Page::Details)&&!self.query.is_empty(){self.query.clear();self.results.clear();}
+        if page==Page::Diagnostics{self.activity.preview=self.diagnostic_snapshot();}
+        else{self.activity.preview.clear();}
         if page==Page::Export{self.export=filters::Filters::new(self.date);}
         if page==Page::Jump{self.jump=self.date.to_string();}
         if page==Page::Calendars{self.calendar_edit=Calendar{id:String::new(),name:String::new(),color:"Blue".into()};}
