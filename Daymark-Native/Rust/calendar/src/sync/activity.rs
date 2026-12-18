@@ -19,13 +19,18 @@ impl Changes {
     /// selection or an appointment aging out of the window is a local removal.
     pub fn between(old: Option<&Account>, new: &Account) -> Self {
         let Some(old) = old.filter(|a| a.id == new.id && a.provider == new.provider) else {
-            return Self { added: new.events.len(), ..Self::default() };
+            return Self {
+                added: new.events.len(),
+                ..Self::default()
+            };
         };
         let mut remaining: HashMap<_, _> = old.events.iter().map(|e| (e.id, e)).collect();
         let mut counts = Self::default();
         for event in &new.events {
             match remaining.remove(&event.id) {
-                Some(prev) if prev != event || old.links.get(&event.id) != new.links.get(&event.id) => {
+                Some(prev)
+                    if prev != event || old.links.get(&event.id) != new.links.get(&event.id) =>
+                {
                     counts.updated += 1;
                 }
                 Some(_) => {}
@@ -40,7 +45,10 @@ impl Changes {
         if self == Self::default() {
             return "No changes to saved appointments".into();
         }
-        format!("{} added, {} updated, {} removed from this PC", self.added, self.updated, self.removed)
+        format!(
+            "{} added, {} updated, {} removed from this PC",
+            self.added, self.updated, self.removed
+        )
     }
 }
 
@@ -57,29 +65,46 @@ pub struct Failure {
 
 impl Failure {
     pub fn after(previous: Option<&Self>, problem: Problem, now: DateTime<Utc>) -> Self {
-        let attempts = previous.filter(|s|s.automatic.is_some())
-            .map_or(1, |s|s.attempts.saturating_add(1));
+        let attempts = previous
+            .filter(|s| s.automatic.is_some())
+            .map_or(1, |s| s.attempts.saturating_add(1));
         // A local state change (e.g. replacing a desktop registration)
         // must not shorten an outstanding pause from the service.
-        let limited_until = previous.and_then(|f|f.blocked_until(now)).max(match problem {
-            Problem::Busy(delay) => {
-                let seconds = delay.as_secs().clamp(1, i32::MAX as u64) as i64;
-                now.checked_add_signed(Duration::seconds(seconds))
-            }
-            _ => None,
-        });
+        let limited_until = previous
+            .and_then(|f| f.blocked_until(now))
+            .max(match problem {
+                Problem::Busy(delay) => {
+                    let seconds = delay.as_secs().clamp(1, i32::MAX as u64) as i64;
+                    now.checked_add_signed(Duration::seconds(seconds))
+                }
+                _ => None,
+            });
         let automatic = match problem {
-            Problem::SignIn | Problem::Permission | Problem::Registration | Problem::Selection
-            | Problem::WrongAccount | Problem::Limit | Problem::Duplicate | Problem::Unsupported
-            | Problem::Browser | Problem::Declined => None,
+            Problem::SignIn
+            | Problem::Permission
+            | Problem::Registration
+            | Problem::Selection
+            | Problem::WrongAccount
+            | Problem::Limit
+            | Problem::Duplicate
+            | Problem::Unsupported
+            | Problem::Browser
+            | Problem::Declined => None,
             _ => {
                 // Transient outages back off per account and stop growing
                 // at one hour. A longer provider pause always wins.
                 let minutes = (1_i64 << (attempts - 1).min(6)).min(60);
-                now.checked_add_signed(Duration::minutes(minutes)).max(limited_until)
+                now.checked_add_signed(Duration::minutes(minutes))
+                    .max(limited_until)
             }
         };
-        Self { problem, attempts, last_attempt: now, automatic, limited_until }
+        Self {
+            problem,
+            attempts,
+            last_attempt: now,
+            automatic,
+            limited_until,
+        }
     }
 
     /// Restoring a matching registration resolves the sign-in problem, but
@@ -90,15 +115,23 @@ impl Failure {
         }
         let until = self.blocked_until(now)?;
         let delay = (until - now).to_std().ok()?;
-        Some(Self { problem: Problem::Busy(delay), automatic: Some(until), ..self.clone() })
+        Some(Self {
+            problem: Problem::Busy(delay),
+            automatic: Some(until),
+            ..self.clone()
+        })
     }
 
     pub fn blocked_until(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        self.limited_until.filter(|until|*until > now)
+        self.limited_until.filter(|until| *until > now)
     }
 }
 
-pub fn refresh_due(account: &Account, failure: Option<&Failure>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+pub fn refresh_due(
+    account: &Account,
+    failure: Option<&Failure>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
     if account.selected.is_empty() {
         return None;
     }
@@ -110,5 +143,7 @@ pub fn refresh_due(account: &Account, failure: Option<&Failure>, now: DateTime<U
     if account.refreshed > now + Duration::minutes(INTERVAL_MINUTES) {
         return Some(now);
     }
-    account.refreshed.checked_add_signed(Duration::minutes(INTERVAL_MINUTES))
+    account
+        .refreshed
+        .checked_add_signed(Duration::minutes(INTERVAL_MINUTES))
 }

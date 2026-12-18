@@ -1,20 +1,54 @@
 use super::*;
 
-fn choice(ctx:Ctx<'_>,p:Palette,icon:&str,title:&str,description:&str,target:Page)->View{
-    Button::new().style(ButtonStyle::Subtle).padding(0.)
-        .horizontal_content_alignment(H::Stretch).horizontal_alignment(H::Stretch)
-        .automation_name(title).automation_help_text(description)
+fn choice(
+    ctx: Ctx<'_>,
+    p: Palette,
+    icon: &str,
+    title: &str,
+    description: &str,
+    target: Page,
+) -> View {
+    Button::new()
+        .style(ButtonStyle::Subtle)
+        .padding(0.)
+        .horizontal_content_alignment(H::Stretch)
+        .horizontal_alignment(H::Stretch)
+        .automation_name(title)
+        .automation_help_text(description)
         .on_click(ctx.message(Msg::Start(target)))
-        .content(Border::new().border_brush(p.line).border_thickness(1.).corner_radius(10.).padding(pad(18.,15.))
-            .content(Grid::new().columns([L::Auto,L::STAR,L::Auto]).column_spacing(16.).children((
-                Border::new().width(42.).height(42.).corner_radius(21.).background(p.tint).content(glyph(icon,18.,p.main)),
-                column(4.,(strong(title,17.,p.ink),body(description,p))).grid_column(1),
-                glyph("\u{e76c}",14.,p.subtle).grid_column(2)
-            )))).into()
+        .content(
+            Border::new()
+                .border_brush(p.line)
+                .border_thickness(1.)
+                .corner_radius(10.)
+                .padding(pad(18., 15.))
+                .content(
+                    Grid::new()
+                        .columns([L::Auto, L::STAR, L::Auto])
+                        .column_spacing(16.)
+                        .children((
+                            Border::new()
+                                .width(42.)
+                                .height(42.)
+                                .corner_radius(21.)
+                                .background(p.tint)
+                                .content(glyph(icon, 18., p.main)),
+                            column(4., (strong(title, 17., p.ink), body(description, p)))
+                                .grid_column(1),
+                            glyph("\u{e76c}", 14., p.subtle).grid_column(2),
+                        )),
+                ),
+        )
+        .into()
 }
-pub fn welcome(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
-    let sample=app.profile.demo;
-    let mark=Image::new().source_svg(EncodedImage::new(include_bytes!("../../assets/horizon.svg").as_slice())).width(64.).height(64.);
+pub fn welcome(app: &Daymark, ctx: Ctx<'_>, p: Palette) -> View {
+    let sample = app.profile.demo;
+    let mark = Image::new()
+        .source_svg(EncodedImage::new(
+            include_bytes!("../../assets/horizon.svg").as_slice(),
+        ))
+        .width(64.)
+        .height(64.);
     let items=vec![
         row(16.,(mark,label("Welcome to Daymark",36.,p.ink).font_family("Georgia")
             .automation_heading_level(AutomationHeadingLevel::Level1).vertical_alignment(V::Center))).into(),
@@ -25,9 +59,11 @@ pub fn welcome(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
         choice(ctx,p,"\u{e8e5}","Bring a calendar file","Open an .ics file or restore a Daymark backup, including a Windows 0.15 backup.",Page::Backup),
         label("Daymark for Windows    ·    Preview 0.16",12.,p.subtle).into(),
     ];
-    ScrollViewer::new().content(column(16.,items).max_width(660.).margin(pad(28.,32.))).into()
+    ScrollViewer::new()
+        .content(column(16., items).max_width(660.).margin(pad(28., 32.)))
+        .into()
 }
-pub fn recovery(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
+pub fn recovery(app: &Daymark, ctx: Ctx<'_>, p: Palette) -> View {
     let mut items=vec![
         label("Recover your calendar",33.,p.ink).font_family("Georgia").automation_heading_level(AutomationHeadingLevel::Level1).into(),
         body(app.recovery.unwrap_or("Daymark couldn’t open the local calendar."),p).into(),
@@ -37,10 +73,31 @@ pub fn recovery(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
         plain(ctx,"Recover calendar and tasks from a profile…",Msg::File(FileKind::ReadProfile)).into(),
         rule(p).into()
     ];
-    if let Some(doc)=&app.available_backup{
-        items.push(heading("Previous save available",p).into());
-        items.push(body(format!("{} calendars   ·   {} event records   ·   {} tasks",doc.calendars.len(),doc.events.len(),doc.tasks.len()),p).into());
-        items.push(action(ctx,"Review previous save",Msg::LastGood,p).into());
-    }else{items.push(body("No readable previous save was found. You can choose another Daymark JSON backup.",p).into());}
-    ScrollViewer::new().content(column(16.,items).max_width(680.).margin(pad(30.,36.))).into()
+    if let Some(doc) = &app.available_backup {
+        items.push(heading("Previous save available", p).into());
+        items.push(
+            body(
+                format!(
+                    "{} calendars   ·   {} event records   ·   {} tasks",
+                    doc.calendars.len(),
+                    doc.events.len(),
+                    doc.tasks.len()
+                ),
+                p,
+            )
+            .into(),
+        );
+        items.push(action(ctx, "Review previous save", Msg::LastGood, p).into());
+    } else {
+        items.push(
+            body(
+                "No readable previous save was found. You can choose another Daymark JSON backup.",
+                p,
+            )
+            .into(),
+        );
+    }
+    ScrollViewer::new()
+        .content(column(16., items).max_width(680.).margin(pad(30., 36.)))
+        .into()
 }

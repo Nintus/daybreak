@@ -48,8 +48,12 @@ impl Attempt {
     pub fn summary(&self) -> String {
         let mode = if self.manual { "Manual" } else { "Automatic" };
         let outcome = self.problem.as_ref().map_or("Completed", category);
-        format!("{} · {mode} · {} · {outcome} · {} ms",
-            self.provider.name(), self.operation.label(), self.duration.as_millis())
+        format!(
+            "{} · {mode} · {} · {outcome} · {} ms",
+            self.provider.name(),
+            self.operation.label(),
+            self.duration.as_millis()
+        )
     }
 }
 
@@ -79,32 +83,52 @@ fn category(problem: &Problem) -> &'static str {
 
 fn revision() -> &'static str {
     option_env!("DAYMARK_COMMIT")
-        .filter(|s| (7..=64).contains(&s.len()) && s.bytes().all(|c|c.is_ascii_hexdigit()))
+        .filter(|s| (7..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .map(|s| &s[..s.len().min(12)])
         .unwrap_or("local build")
 }
 
 fn account_summary(
-    account: &Account, index: usize, issue: Option<&Failure>, changes: Option<Changes>,
-    now: Instant<Utc>, automatic: bool, activity: &Activity,
+    account: &Account,
+    index: usize,
+    issue: Option<&Failure>,
+    changes: Option<Changes>,
+    now: Instant<Utc>,
+    automatic: bool,
+    activity: &Activity,
 ) -> String {
     let age = (now - account.refreshed).num_minutes().max(0);
-    let mut lines = format!("Connection {} · {} · {} calendars · {} appointments\nLast successful download {age} minutes ago",
-        index+1, account.provider.name(), account.selected.len(), account.events.len());
+    let mut lines = format!(
+        "Connection {} · {} · {} calendars · {} appointments\nLast successful download {age} minutes ago",
+        index + 1,
+        account.provider.name(),
+        account.selected.len(),
+        account.events.len()
+    );
     if let Some(changes) = changes {
         let _ = write!(lines, "\nLast download · {}", changes.summary());
     }
     if let Some(issue) = issue {
-        let _ = write!(lines, "\n{} · {} consecutive failures", category(&issue.problem), issue.attempts);
+        let _ = write!(
+            lines,
+            "\n{} · {} consecutive failures",
+            category(&issue.problem),
+            issue.attempts
+        );
     }
-    if let Some(until) = issue.and_then(|f|f.blocked_until(now)) {
-        let _ = write!(lines, "\nProvider pause · {} seconds remaining", (until-now).num_seconds());
+    if let Some(until) = issue.and_then(|f| f.blocked_until(now)) {
+        let _ = write!(
+            lines,
+            "\nProvider pause · {} seconds remaining",
+            (until - now).num_seconds()
+        );
     }
     if automatic {
-        let next = activity.due(account,issue,now).map_or_else(
+        let next = activity.due(account, issue, now).map_or_else(
             || "Waiting for an action".to_owned(),
-            |at|format!("Next check in {} seconds", (at-now).num_seconds().max(0)));
-        let _ = write!(lines,"\n{next}");
+            |at| format!("Next check in {} seconds", (at - now).num_seconds().max(0)),
+        );
+        let _ = write!(lines, "\n{next}");
     }
     lines
 }
@@ -112,21 +136,47 @@ fn account_summary(
 impl Daymark {
     pub(super) fn diagnostic_snapshot(&self) -> String {
         let now = Utc::now();
-        let mode = if self.profile.demo { "Sample" } else { "Regular" };
-        let sync = if !self.options.sync { "Manual" }
-            else if self.paused.is_some() { "Paused by network or power settings" } else { "Automatic" };
+        let mode = if self.profile.demo {
+            "Sample"
+        } else {
+            "Regular"
+        };
+        let sync = if !self.options.sync {
+            "Manual"
+        } else if self.paused.is_some() {
+            "Paused by network or power settings"
+        } else {
+            "Automatic"
+        };
         let mut lines = format!(
             "Daymark {} · {} · Windows {}\n{mode} profile · {sync} · Read-only\n{} connected · {} unreadable downloads\n",
-            env!("CARGO_PKG_VERSION"), revision(), std::env::consts::ARCH, self.accounts.len(),self.broken.len());
+            env!("CARGO_PKG_VERSION"),
+            revision(),
+            std::env::consts::ARCH,
+            self.accounts.len(),
+            self.broken.len()
+        );
         if let Some(job) = &self.job {
-            let _ = writeln!(lines,"In progress · {} · {}",job.provider.name(),job.operation.label());
+            let _ = writeln!(
+                lines,
+                "In progress · {} · {}",
+                job.provider.name(),
+                job.operation.label()
+            );
         }
         if let Some(last) = &self.activity.last {
             let _ = writeln!(lines, "Last request · {}", last.summary());
         }
-        for (i,a) in self.accounts.iter().enumerate() {
-            let summary=account_summary(a,i,self.issues.get(&a.id),self.activity.changes.get(&a.id).copied(),
-                now,self.options.sync && self.paused.is_none(),&self.activity);
+        for (i, a) in self.accounts.iter().enumerate() {
+            let summary = account_summary(
+                a,
+                i,
+                self.issues.get(&a.id),
+                self.activity.changes.get(&a.id).copied(),
+                now,
+                self.options.sync && self.paused.is_none(),
+                &self.activity,
+            );
             let _ = writeln!(lines, "\n{summary}");
         }
         lines
@@ -143,9 +193,20 @@ pub struct Activity {
 }
 
 impl Activity {
-    pub(super) fn due(&self, account: &Account, issue: Option<&Failure>, now: Instant<Utc>) -> Option<Instant<Utc>> {
-        let planned = refresh_due(account,issue,now)?;
-        Some(self.deferred.get(&account.id).copied().unwrap_or(planned).max(planned))
+    pub(super) fn due(
+        &self,
+        account: &Account,
+        issue: Option<&Failure>,
+        now: Instant<Utc>,
+    ) -> Option<Instant<Utc>> {
+        let planned = refresh_due(account, issue, now)?;
+        Some(
+            self.deferred
+                .get(&account.id)
+                .copied()
+                .unwrap_or(planned)
+                .max(planned),
+        )
     }
 }
 
@@ -161,24 +222,50 @@ mod tests {
     use super::*;
     #[test]
     fn support_preview_contains_counts_without_event_or_connection_data() {
-        let now=Utc::now();
-        let account=Account {
-            id:Uuid::new_v4(),provider:Provider::Google,label:"secret@example.test".into(),
-            selected:Selection::from(["personal-secret".into()]),sources:vec![],
-            events:demo::calendar(now.date_naive()).events,updates:Default::default(),
-            links:Default::default(),start:now-Span::days(90),end:now+Span::days(365),
-            refreshed:now-Span::minutes(37),
+        let now = Utc::now();
+        let account = Account {
+            id: Uuid::new_v4(),
+            provider: Provider::Google,
+            label: "secret@example.test".into(),
+            selected: Selection::from(["personal-secret".into()]),
+            sources: vec![],
+            events: demo::calendar(now.date_naive()).events,
+            updates: Default::default(),
+            links: Default::default(),
+            start: now - Span::days(90),
+            end: now + Span::days(365),
+            refreshed: now - Span::minutes(37),
         };
-        let failure=Failure::after(None,Problem::Busy(Duration::from_secs(80)),now);
-        let mut activity=Activity::default();
-        let report=account_summary(&account,0,Some(&failure),Some(Changes::default()),now,true,&activity);
-        activity.deferred.insert(account.id,now+Span::minutes(15));
-        let cancelled=account_summary(&account,0,Some(&failure),None,now,true,&activity);
+        let failure = Failure::after(None, Problem::Busy(Duration::from_secs(80)), now);
+        let mut activity = Activity::default();
+        let report = account_summary(
+            &account,
+            0,
+            Some(&failure),
+            Some(Changes::default()),
+            now,
+            true,
+            &activity,
+        );
+        activity
+            .deferred
+            .insert(account.id, now + Span::minutes(15));
+        let cancelled = account_summary(&account, 0, Some(&failure), None, now, true, &activity);
         assert!(cancelled.contains("Next check in 900 seconds"));
-        for text in ["secret","@","Design review","personal",account.id.to_string().as_str()] {
+        for text in [
+            "secret",
+            "@",
+            "Design review",
+            "personal",
+            account.id.to_string().as_str(),
+        ] {
             assert!(!report.contains(text));
         }
-        assert!(report.contains("Google")&&report.contains("37 minutes")&&report.contains("80 seconds"));
-        assert!(report.contains("Provider pause")&&report.contains("12 appointments"));
+        assert!(
+            report.contains("Google")
+                && report.contains("37 minutes")
+                && report.contains("80 seconds")
+        );
+        assert!(report.contains("Provider pause") && report.contains("12 appointments"));
     }
 }
