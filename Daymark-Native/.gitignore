@@ -2,3 +2,4 @@
 **/obj/
 artifacts/
 /Engine/target/
+/Rust/target/

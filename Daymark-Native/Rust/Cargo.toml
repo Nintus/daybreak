@@ -1,0 +1,24 @@
+[workspace]
+members = ["calendar", "winui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.16.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+chrono = { version = "0.4.42", features = ["serde"] }
+chrono-tz = { version = "0.10", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4"] }
+zeroize = "1"
+
+[profile.release]
+strip = "symbols"
+
+[profile.dev]
+debug = 0

@@ -1,0 +1,131 @@
+use super::*;
+use crate::accounts::registered;
+
+fn progress(app:&Daymark,ctx:Ctx<'_>,p:Palette)->Vec<View>{
+    let Some(job)=&app.job else{return vec![]};
+    vec![Grid::new().columns([L::Auto,L::STAR,L::Auto]).column_spacing(12.)
+        .children((ProgressRing::new().is_active(true).height(24.).width(24.),body(&job.text,p).grid_column(1)
+            .vertical_alignment(V::Center).automation_live_setting(AutomationLiveSetting::Polite),
+            plain(ctx,"Cancel",Msg::Cancel).grid_column(2))).into()]
+}
+fn provider_card(provider:Provider,app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
+    let ready=registered(&app.profile,provider);
+    let (name,summary)=match provider{
+        Provider::Google=>("Google Calendar","Gmail and Google Workspace"),
+        Provider::Microsoft=>("Microsoft Outlook","Outlook.com and Microsoft 365")
+    };
+    let mut commands=vec![plain(ctx,if ready{"Setup"}else{"Set up"},Msg::Page(Page::Setup(provider))).into()];
+    if app.profile.demo{
+        let existing=app.accounts.iter().any(|a|a.provider==provider);
+        if !existing{commands.push(available(ctx,&format!("Try {} sample",provider.name()),Msg::Connect(provider),p,app.job.is_none()).into());}
+    }else if ready{commands.push(available(ctx,"Connect",Msg::Connect(provider),p,app.job.is_none()&&!app.profile.demo).into());}
+    Border::new().background(p.margin).corner_radius(9.).padding(pad(20.,19.))
+        .content(Grid::new().columns([L::STAR,L::Auto]).column_spacing(8.)
+            .children((column(3.,(strong(name,17.,p.ink),body(summary,p))),row(8.,commands).grid_column(1)))).into()
+}
+fn setup(app:&Daymark,ctx:Ctx<'_>,p:Palette,provider:Provider)->View{
+    let google=provider==Provider::Google;
+    let ready=registered(&app.profile,provider);
+    let connected=app.accounts.iter().any(|a|a.provider==provider);
+    let can_change=!app.profile.demo && app.job.is_none() && !connected;
+    let mut items=progress(app,ctx,p);
+    if app.profile.demo{items.push(body("These instructions are available in the sample. Open Daymark normally to connect a real account.",p).into());}
+    items.push(body("This preview uses your own desktop application registration. Register once, then sign in with your browser. Keep all client files on your PC.",p).into());
+    items.push(heading("1   Register the desktop app",p).into());
+    if google{
+        items.push(body("Create a Google Cloud project and enable the Google Calendar API. In Google Auth Platform, set Branding and Audience. If the app is in testing, add your own account as a test user.",p).into());
+        items.push(plain(ctx,"Open Google Cloud Console  ↗",Msg::OpenLink("https://console.cloud.google.com/")).into());
+        items.push(heading("2   Grant read access only",p).into());
+        items.push(body("Under Data Access, add the calendar.readonly scope. In Clients, create a Desktop app and download its JSON file. Choose that file here. Daymark reads the installed client ID and secret.",p).into());
+        items.push(plain(ctx,if ready{"Replace desktop JSON…"}else{"Choose desktop JSON…"},Msg::File(FileKind::Google)).is_enabled(can_change).into());
+    }else{
+        items.push(body("In Microsoft Entra, open App registrations and select New registration. Choose the account types you use. For work and Outlook.com together, choose organizational and personal Microsoft accounts.",p).into());
+        items.push(plain(ctx,"Open Microsoft Entra  ↗",Msg::OpenLink("https://entra.microsoft.com/")).into());
+        items.push(heading("2   Configure sign-in",p).into());
+        items.push(body("Under Authentication, add Mobile and desktop applications. Add http://localhost as a redirect. Under API permissions, add Microsoft Graph delegated Calendars.Read. Paste the Application (client) ID from Overview. Leave client secrets out.",p).into());
+        items.push(field(ctx,"Application (client) ID",&app.client,Msg::Client).placeholder_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx").is_enabled(can_change).into());
+        items.push(plain(ctx,"Save registration",Msg::Configure(provider)).is_enabled(can_change&&!app.client.trim().is_empty()).into());
+    }
+    items.push(heading("3   Connect your calendar",p).into());
+    items.push(body("Allow calendar reading in your browser. Daymark downloads the primary calendar first. Choose additional calendars under Accounts. Windows protects saved sign-in details and downloads for this user.",p).into());
+    if ready{items.push(strong("Registration saved on this PC",14.,p.main).into());}
+    if let Some(login)=app.transfer.hint(provider){items.push(body(format!("Sign in with {login}. You can choose a different account in your browser."),p).into());}
+    items.push(available(ctx,&format!("Connect {}",provider.name()),Msg::Connect(provider),p,ready&&app.job.is_none()&&!app.profile.demo).into());
+    if connected{items.push(body("Disconnect accounts using this registration before replacing it.",p).into());}
+    else if ready{items.push(subtle(ctx,"Remove registration…",Msg::Ask(Confirm::ForgetApp(provider))).is_enabled(can_change).into());}
+    panel(ctx,p,&format!("Set up {}",provider.name()),Page::Accounts,items)
+}
+pub fn page(app:&Daymark,ctx:Ctx<'_>,p:Palette)->View{
+    if let Page::Setup(provider)=app.page{return setup(app,ctx,p,provider)}
+    let busy=app.job.is_some();
+    let mut items=progress(app,ctx,p);
+    if let Page::Choose(id)=app.page{
+        let Some(account)=app.account(id)else{return panel(ctx,p,"Calendar selection",Page::Accounts,items)};
+        items.push(body(format!("{} · Choose up to 50 calendars. Changes take effect after a successful download. Unchecking a calendar removes its saved copy from this PC.",account.label),p).into());
+        let missing=account.sources.iter().filter(|old|account.selected.contains(&old.id)&&!app.sources.iter().any(|c|c.id==old.id))
+            .map(|old|old.name.as_str()).collect::<Vec<_>>();
+        if !missing.is_empty(){
+            items.push(label(format!("Unavailable   ·   {}",missing.join(", ")),14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
+            items.push(body("Daymark kept your last download. Apply and sync removes these calendars from this PC after the new download succeeds. Go back to keep your current copy.",p).into());
+        }
+        if app.selected.is_empty(){items.push(body("No calendars selected. Applying will leave this account connected with no downloaded appointments.",p).into());}
+        items.push(row(8.,(available(ctx,"Apply and sync",Msg::SaveSelection,p,!busy),plain(ctx,"Rediscover calendars",Msg::Discover(id)).is_enabled(!busy))).into());
+        let counts=account.counts();
+        for source in &app.sources{
+            let source_id=source.id.clone();
+            let count=counts.get(source.local(id).id.as_str()).copied().unwrap_or(0);
+            let detail=if account.selected.contains(&source_id){format!("{count} item{}",if count==1{""}else{"s"})}else{"Available".into()};
+            items.push(Grid::new().columns([L::STAR,L::Auto]).children((
+                check(ctx,&source.name,app.selected.contains(&source_id),move|v|Msg::SwitchSource(source_id.clone(),v)).is_enabled(!busy),
+                label(detail,13.,p.subtle).grid_column(1).vertical_alignment(V::Center)
+            )).into());
+        }
+        return panel(ctx,p,"Choose calendars",Page::Accounts,items)
+    }
+    if app.profile.demo{items.push(body("Sample calendar   ·   Try Google and Microsoft with offline examples. Sync now moves an appointment. Choose calendars to add a second calendar. Open Daymark normally for live connections.",p).into());}
+    items.push(body("Read your calendars together and keep an offline copy on this PC. Only you can approve access in your browser. Daymark requests no calendar write permission.",p).into());
+    items.push(provider_card(Provider::Google,app,ctx,p));
+    items.push(provider_card(Provider::Microsoft,app,ctx,p));
+    super::migration::suggestions(app,ctx,p,&mut items);
+    if !app.profile.demo{
+    items.push(heading("Automatic updates",p).into());
+    items.push(flag(ctx,&format!("Refresh every {} minutes while Daymark runs",accounts::INTERVAL),app.options.sync,Msg::Automatic).is_enabled(!app.profile.demo).into());
+    if app.options.sync{
+        items.push(check(ctx,"Allow automatic refresh on metered connections",app.options.metered,Msg::Metered).into());
+        if let Some(reason)=app.paused{items.push(strong(format!("Updates paused   ·   {reason}"),14.,p.alert).into());}
+        items.push(body("Automatic updates pause offline, when roaming, near a data limit, on low battery or in energy saver. Sync now requests an immediate refresh.",p).into());
+    }
+    items.push(body("Each successful update covers the past three months and the next fifteen months. A failed sync keeps the previous complete download.",p).into());
+    }
+    if !app.accounts.is_empty(){
+        items.push(rule(p).into());
+        items.push(row(18.,(strong(if app.profile.demo{"Sample accounts"}else{"Connected accounts"},18.,p.ink),plain(ctx,"Sync all",Msg::RefreshAll).is_enabled(!busy))).into());
+    }
+    for account in &app.accounts{
+        let id=account.id;
+        items.push(strong(format!("{}   ·   {}",account.label,account.provider.name()),16.,p.ink).into());
+        items.push(body(format!("{} calendar{}   ·   {} appointment{}   ·   Last sync {}\n{} through {} UTC",
+            account.selected.len(),if account.selected.len()==1{""}else{"s"},account.events.len(),if account.events.len()==1{""}else{"s"},account.refreshed.with_timezone(&app.display).format("%b %-d, %H:%M"),
+            account.start.format("%b %-d, %Y"),(account.end-Span::days(1)).format("%b %-d, %Y")),p).into());
+        if let Some(error)=app.issues.get(&id){
+            let mut problem=error.message();
+            if let Some(at)=app.next_attempt(id){problem.push_str(&format!(" Next check {}.",at.format("%b %-d at %H:%M")));}
+            items.push(label(problem,14.,p.alert).text_wrapping(TextWrapping::Wrap).into());
+            if matches!(error,Problem::SignIn){items.push(body("Reconnect with this account to keep its calendar choices and saved events.",p).into());}
+        }
+        let mut buttons=vec![plain(ctx,"Sync now",Msg::Refresh(id)).is_enabled(!busy).into(),
+            plain(ctx,if app.pending_sources.contains_key(&id){"Review calendars"}else{"Choose calendars"},Msg::Choose(id)).is_enabled(!busy).into()];
+        if !app.profile.demo&&account.primary().is_some(){
+            buttons.push(plain(ctx,"Reconnect",Msg::Reconnect(id)).is_enabled(!busy).into());
+        }
+        buttons.push(subtle(ctx,"Disconnect…",Msg::Ask(Confirm::Disconnect(id))).is_enabled(!busy).into());
+        items.push(row(8.,buttons).into());
+        items.push(subtle(ctx,"Calendar reminders",Msg::Page(Page::Reminders)).into());
+        items.push(rule(p).into());
+    }
+    for &id in &app.broken{
+        items.push(body("Windows could not open this protected cache. You can remove this connection and sign in again.",p).into());
+        items.push(plain(ctx,"Remove damaged connection…",Msg::Ask(Confirm::Disconnect(id))).is_enabled(!busy).into());
+    }
+    panel(ctx,p,"Calendar accounts",Page::Calendar,items)
+}

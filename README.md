@@ -1,10 +1,10 @@
 # Daymark
 
-An open-source calendar, built Windows first with C# and WPF. The portable calendar core is separate from the Windows interface. The goal is a dependable primary calendar with a native feel.
+Daymark is an open-source calendar built for Windows first. The [0.16 Windows preview](Daymark-Native/Rust/README.md) uses Rust and WinUI 3 with the Paper layout, a portable Rust calendar engine and separate local and sample profiles. The [0.15 WPF app](Daymark-Native/README.md) is still available for comparison and migration.
 
-The native preview supports named calendars with colors and visibility, timed events with timezones, all-day events, recurring series with individual exceptions, month/week/day views, search, JSON backups, session undo/redo and light/dark/system themes. Version 0.9 adds Google/Microsoft browser authorization and manual read-only sync with an offline cache; it requires your OAuth registrations and live-account validation. Two-way editing and reminders remain planned. See the [native client guide](Daymark-Native/README.md) and [roadmap](Daymark-Native/ROADMAP.md).
+The Rust preview supports offline calendars, seven views, Quick Add, reminders, tasks, conflict checks, time planning, calendar sets, imports and backups. Google and Microsoft connections are read-only. [Account setup](Daymark-Native/Rust/README.md#connect-google-or-microsoft) needs your own desktop registrations. Offline examples exercise both providers. Tests with real registrations are pending.
 
-The active work is CPU efficiency and the first Google/Microsoft sync stage. [Account setup](Daymark-Native/docs/ACCOUNT_SETUP.md) describes registrations and current limits. The [provider integration plan](Daymark-Native/docs/PROVIDER_INTEGRATION.md) records the tested sync-planning boundary and the work still needed for real accounts.
+See the [Windows checks](Daymark-Native/Rust/QA.md) and [near-term backlog](Daymark-Native/docs/NEAR_TERM_BACKLOG.md) for progress, limits and remaining work.
 
 ## Downloads
 
@@ -16,6 +16,6 @@ Read the [code signing policy](Daymark-Native/docs/CODE_SIGNING.md), [privacy po
 
 ## Development and license
 
-Use the .NET 10 SDK for the Windows client. [Build instructions](Daymark-Native/README.md#build-on-windows) include the core checks. `Daymark-Source/` contains the earlier web/Electron prototype and is reference material for the Windows-first direction.
+See the [Rust build instructions](Daymark-Native/Rust/README.md#build-and-test-from-the-repository) for the Windows preview. The [earlier Windows client](Daymark-Native/README.md#build-on-windows) uses the .NET 10 SDK. `Daymark-Source/` contains the earlier web/Electron prototype and is reference material for the Windows-first direction.
 
 Daymark's own source, including the native client, is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses and notices. Packaged builds include the applicable runtime notices.

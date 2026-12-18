@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Daymark Horizon</title>
+  <!-- Preserve the sun and horizon in WinUI's SVG renderer without a mask. -->
+  <path fill="#7C83FF" d="M6 4H28C47.38 4 56.61 19.35 55.69 34H50C50 24.06 41.94 16 32 16C22.06 16 14 24.06 14 34H6ZM6 36H55.51C53.91 48.75 44.82 60 28 60H6Z"/>
+</svg>

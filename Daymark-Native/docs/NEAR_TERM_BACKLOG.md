@@ -4,11 +4,13 @@ Daymark’s next milestone is a dependable Windows calendar for everyday plannin
 
 This backlog uses three priorities. **P0** unblocks a dependable preview or safe account use. **P1** rounds out everyday workflows. **P2** follows once those workflows are reliable. Each checkbox describes a result we can verify. Work in order within a dependency chain and group related items into small reviewable releases.
 
-## Next three increments
+## Current Windows focus
 
-1. **A preview people can install.** Sign a commit-specific Windows build, test a clean Windows install, and document how to update and roll back. Run the daily-use script on a real PC with keyboard, display scaling, sleep and restart. Start with release items 1–5 and Windows items 36–40.
-2. **Connected calendars people can trust.** Verify real Google and Microsoft accounts using disposable calendars, clarify freshness and account recovery, and add incremental reads before enabling writes. Start with connection items 9–14. The write milestone uses items 15–20 in that order.
-3. **A smoother planning loop.** Improve rescheduling, add reusable task lists and duration estimates, and help users find time for their tasks. Start with planning items 24–30 and workflow items 41–45.
+The [0.16 Rust and WinUI preview](../Rust/README.md) is local and unsigned. Checked items reflect implemented behavior in this preview. [Device checks](../Rust/QA.md) separate synthetic tests from outstanding live verification.
+
+1. **Dependable read-only sync.** Finish account recovery and diagnostics. Validate Google and Microsoft with real registrations before asking for write access. Additional Outlook calendars use full read-only refreshes.
+2. **Windows reliability.** Keep the previous client usable, exercise recovery on a real PC, and validate low idle CPU, accessibility, notifications, display scaling and wake behavior. Installation and signing require separate verification.
+3. **A smoother planning loop.** Build on named lists, estimates, availability and calendar sets. Prioritize fast interactions and preserving drafts before expanding to multiple work sessions.
 
 ## P0 · Preview distribution and trust
 
@@ -16,8 +18,8 @@ This backlog uses three priorities. **P0** unblocks a dependable preview or safe
 - [ ] **2. Installer and portable upgrade.** Let an existing user upgrade without replacing the local calendar, OAuth cache, calendar sets, or reminder state. Test uninstall and reinstall with a disposable profile.
 - [ ] **3. Verified downloads.** Put the version, commit, signature status, and checksums alongside the download. Confirm that the release tag and CI artifact refer to the same source tree.
 - [ ] **4. Tested rollback.** Run an update, simulate failure, and recover the previous binary and its compatible data. Show where to find the preserved backup when a data schema changes.
-- [ ] **5. Five-minute first run.** Offer a clear choice between starting locally, importing calendars, or connecting an account. A new user can create their first event without signing in.
-- [ ] **6. Recovery screen.** Detect damaged data or a failed write and present the last readable backup, path, and a retry or restore action. Opening the screen leaves the original file intact.
+- [x] **5. Five-minute first run.** Offer a clear choice between starting locally, importing calendars, or connecting an account. A new user can create their first event without signing in.
+- [x] **6. Recovery screen.** Detect damaged data or a failed write and present the last readable backup, path, and a retry or restore action. Opening the screen leaves the original file intact.
 - [ ] **7. Versioned whole-profile backup.** Include local calendar data, tasks, named sets and optional preferences in a reviewed archive. Keep tokens and credential files outside it. Test restore into an empty profile and explicit replacement of an existing one.
 - [ ] **8. Support diagnostics.** Generate a local diagnostic bundle with explicit preview and redaction. Include the app version, failing operation, and sync status without event titles, email addresses, or secrets by default.
 
@@ -27,7 +29,7 @@ This backlog uses three priorities. **P0** unblocks a dependable preview or safe
 - [ ] **10. Live Microsoft sign-in QA.** Test a personal Outlook account and a work or school account where policy permits. Record how administrative consent, multiple accounts, and expired sessions recover.
 - [x] **11. Account and calendar status.** Show each calendar's last successful refresh, coverage dates and cached event count. Show current-session errors and retry times on the affected account and keep the previous cache visible.
 - [x] **12. Targeted refresh.** Refresh one account's chosen calendars with per-calendar progress and cancellation before saving. A cancellation keeps the previous complete cache visible.
-- [ ] **13. Incremental reads.** Persist provider cursors transactionally. A cursor reset, failed page, or disconnected account cannot turn missing pages into deleted events.
+- [x] **13. Incremental reads.** Save Google and primary Outlook cursors with the completed download. Verify live behavior in 9 and 10. A cursor reset, failed page, or disconnected account cannot turn missing pages into deleted events.
 - [ ] **14. Optional background refresh.** Respect metered connections, sleep and battery. Use bounded retries and provider backoff. Let users choose manual mode and inspect what refreshed.
 - [ ] **15. Persistent write queue.** Journal each authorized create, edit and delete before sending it. Restart midway through a batch and prove the queue can resume without losing work.
 - [ ] **16. Idempotent event creation.** Use stable operation identity. Simulate timeout after remote creation and confirm that retry creates exactly one event.
@@ -41,13 +43,13 @@ This backlog uses three priorities. **P0** unblocks a dependable preview or safe
 
 ## P1 · Tasks and time planning
 
-- [ ] **24. Named task lists.** Organize tasks by project or context, move tasks between lists, and filter them independently of calendars. Preserve existing tasks in a default list on migration.
-- [ ] **25. Task lists in calendar sets.** Pick the task lists visible in each set, with a clear default for new tasks. Changing sets preserves hidden tasks and their time blocks.
+- [x] **24. Named task lists.** Organize tasks by project or context, move tasks between lists, and filter them independently of calendars. Preserve existing tasks in a default list on migration.
+- [x] **25. Task lists in calendar sets.** Pick the task lists visible in each set, with a clear default for new tasks. Changing sets preserves hidden tasks and their time blocks.
 - [ ] **26. Agenda and task pane.** Offer a compact, persistent task pane beside the timeline. Make keyboard movement between date navigation, calendar items and tasks predictable.
 - [ ] **27. Drag tasks to schedule.** Drag an open task onto Day or Week and review the proposed start, duration, and calendar. The keyboard Schedule action should produce the same result.
-- [ ] **28. Estimates and planned time.** Give tasks a preferred duration and make the chosen estimate the default for a new block. Keep deadline and scheduled start editable independently.
+- [x] **28. Estimates and planned time.** Give tasks a preferred duration and make the chosen estimate the default for a new block. Keep deadline and scheduled start editable independently.
 - [ ] **29. Multiple work sessions.** Allow a task to reserve several time blocks. Completion leaves a clear choice for keeping or cancelling future blocks. Undo restores the entire choice.
-- [ ] **30. Free time finder.** Suggest slots that fit a task’s estimate inside working hours. Let users choose which calendars count as busy and review a slot before booking it.
+- [x] **30. Free time finder.** Suggest slots that fit a task’s estimate inside working hours. Let users choose which calendars count as busy and review a slot before booking it.
 - [ ] **31. Recurring tasks.** Define whether recurrence follows the due date or completion date. Completing one occurrence should preserve the rule and its future instances.
 - [ ] **32. Task reminders.** Add date and time reminders with snooze and completion cancellation. Verify behavior if a task is rescheduled, completed or reopened while an alert is pending.
 - [ ] **33. Subtasks and checklists.** Create lightweight steps with keyboard add, reorder, completion, and undo. Show progress without auto-completing the parent unexpectedly.
@@ -61,7 +63,7 @@ This backlog uses three priorities. **P0** unblocks a dependable preview or safe
 - [ ] **38. Small and large displays.** Verify 125–200% scaling, a small laptop window, and two monitors with different scaling. Keep toolbars, dialogs, and the tray reminder window reachable.
 - [ ] **39. Native notification delivery.** Send alerts through the supported Windows notification path after signing is ready. Verify Notification Center, Focus Assist, clicks, dismissals, and the fallback when notifications are disabled.
 - [ ] **40. Startup and wake recovery.** Offer opt-in launch at sign-in, handle resume and device clock changes, and verify no duplicate reminders after a restart. Show how to disable background operation.
-- [ ] **41. Drag resize and all-day moves.** Change duration by dragging an edge, move all-day dates directly, and keep a keyboard equivalent. Test overnight events and daylight saving transitions.
+- [x] **41. Drag resize and all-day moves.** Change duration by dragging an edge, move all-day dates directly, and keep a keyboard equivalent. Test overnight events and daylight saving transitions.
 - [ ] **42. Fast event actions.** Provide a consistent context menu with duplicate, move, copy details, delete, and edit scope. Connect the same commands to Agenda, the schedule list, and the timeline.
 - [ ] **43. Preview inspector.** Show details and actions when an event is selected, with explicit Edit for changes. Make long notes, locations, and conferencing links easy to reach.
 - [ ] **44. Better date navigation.** Add adjustable week start, Work Week, a configurable multi-day view, and a year overview. Preserve the selected day when switching views and respect date boundaries.

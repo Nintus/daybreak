@@ -1,0 +1,39 @@
+Daymark 0.16   ·   Rust and WinUI 3 for Windows
+
+Use a Windows 11 x64 PC with the Microsoft Windows App Runtime 2.x
+(x64, at least 2.6.4). This preview is unsigned. If Windows blocks it,
+keep Windows protections enabled.
+
+Open Daymark.exe to start with a clean local calendar. To try a separate
+example in PowerShell, open the extracted folder and run
+
+    .\Daymark.exe --test-calendar
+
+Choose the sync icon at lower left or Settings > Accounts. In the sample,
+try either provider offline. Choose calendars to add calendars and Sync now
+to see a meeting move. This mode cannot connect a real account.
+
+For a real Google or Microsoft connection, open Daymark normally. In
+Settings > Accounts select Set up. Follow the instructions for your own
+desktop registration. Sign in only on the provider's website. Keep client
+files and sign-in details private. Online events are read-only. Successful
+updates cover three months back and fifteen ahead. Refresh runs about every
+15 minutes while the app is running, if enabled. Live sign-in still needs
+testing with real registrations.
+
+Daymark asks what to do when you first close the window. Keep in tray
+allows sync and local reminders while the window is hidden. Reopen with the
+tray icon or the same shortcut. Quit stops background work. Change your
+choice in Settings under When I close Daymark.
+
+Your old Windows preview stays separate. To migrate, save a JSON backup
+in the previous app. Open Settings > Import & backup > Review backup here.
+Restore replaces the local calendar. Save a separate backup first.
+
+In this version Save profile backs up local data, named calendar sets
+and optional preferences. Use Review profile to restore that file.
+Online accounts remain separate and need their own sign-in.
+
+See README.md for setup, shortcuts and data locations. QA.md describes
+the Windows checks and remaining limits. Keep LICENSE and the licenses
+folder with the app.

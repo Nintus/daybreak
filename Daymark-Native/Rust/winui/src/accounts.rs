@@ -1,0 +1,204 @@
+use crate::{network::Web,platform,store::Profile};
+use chrono::{DateTime,Utc};
+use daymark_calendar::{oauth::{self,Registration},sync::{self,Account,Provider,Problem,Transport,SyncPlan,Source,Result}};
+use serde::{Serialize,Deserialize};
+use std::{collections::BTreeSet,fs,sync::{Arc,atomic::AtomicBool}};
+use uuid::Uuid;
+use zeroize::Zeroize;
+
+pub const INTERVAL:i64=15;
+pub type Selection=BTreeSet<String>;
+#[derive(Serialize,Deserialize)]
+struct Token { client:String,value:String }
+impl Drop for Token{fn drop(&mut self){self.value.zeroize();}}
+#[derive(Serialize,Deserialize)]
+struct Cache {version:u32,account:Account}
+
+fn token_file(id:Uuid)->String{format!("{id}.key")}
+fn cache_file(id:Uuid)->String{format!("{id}.calendar")}
+fn app_file(p:Provider)->&'static str{match p{Provider::Google=>"google.client",Provider::Microsoft=>"microsoft.client"}}
+pub fn registered(profile:&Profile,p:Provider)->bool{
+    profile.vault().join(app_file(p)).is_file()
+}
+pub fn configure(profile:&Profile,p:Provider,registration:&Registration)->Result<()>{
+    if profile.demo{return Err(Problem::Unsupported)}
+    registration.check(p)?;
+    profile.save_private(app_file(p),registration)
+}
+pub fn clear_registration(profile:&Profile,p:Provider)->Result<()>{
+    profile.remove_private(app_file(p))
+}
+
+pub fn load(profile:&Profile)->(Vec<Arc<Account>>,Vec<Uuid>,bool){
+    let mut accounts=vec![];let mut damaged=vec![];
+    let entries=match fs::read_dir(profile.vault()){
+        Ok(entries)=>entries,
+        Err(e)=>return (accounts,damaged,e.kind()!=std::io::ErrorKind::NotFound)
+    };
+    let mut issue=false;
+    for entry in entries{
+        let Ok(entry)=entry else {issue=true;continue};
+        let path=entry.path();
+        if path.extension().is_none_or(|s|s!="calendar"){continue}
+        let Some(id)=path.file_stem().and_then(|s|s.to_str()?.parse::<Uuid>().ok())else{issue=true;continue};
+        match profile.load_private::<Cache>(&cache_file(id)){
+            Ok(cache) if cache.version==1 && cache.account.id==id && cache.account.events.len()<=100_000 &&
+                cache.account.events.iter().all(|e|e.calendar_id.starts_with("remote-") && e.validate().is_ok())=>
+                accounts.push(Arc::new(cache.account)),
+            _=>damaged.push(id)
+        }
+    }
+    accounts.sort_by(|a,b|a.label.cmp(&b.label).then_with(||a.id.cmp(&b.id)));
+    (accounts,damaged,issue)
+}
+
+pub fn disconnect(profile:&Profile,id:Uuid)->Result<()>{
+    profile.remove_private(&token_file(id))?;
+    profile.remove_private(&cache_file(id))
+}
+pub fn retry_after(now:DateTime<Utc>,problem:&Problem)->DateTime<Utc>{
+    match problem{
+        Problem::Busy(wait)=>now.checked_add_signed(chrono::Duration::seconds(wait.as_secs().min(i32::MAX as u64) as i64))
+            .unwrap_or(DateTime::<Utc>::MAX_UTC),
+        Problem::SignIn|Problem::Permission|Problem::Registration|Problem::Selection|Problem::WrongAccount=>DateTime::<Utc>::MAX_UTC,
+        _=>now+chrono::Duration::minutes(INTERVAL),
+    }
+}
+#[derive(Clone)]
+pub enum Action {
+    Connect(Provider),
+    SignIn(Provider,String,Vec<Arc<Account>>),
+    Reconnect(Arc<Account>),
+    Refresh(Arc<Account>,Selection),
+    Discover(Arc<Account>),
+}
+impl Action {
+    pub fn id(&self)->Option<Uuid>{
+        match self{Self::Connect(_)|Self::SignIn(..)=>None,Self::Refresh(a,_)|Self::Discover(a)|Self::Reconnect(a)=>Some(a.id)}
+    }
+    pub fn provider(&self)->Provider{
+        match self{Self::Connect(p)|Self::SignIn(p,..)=>*p,Self::Refresh(a,_)|Self::Discover(a)|Self::Reconnect(a)=>a.provider}
+    }
+}
+
+#[derive(Clone)]
+pub enum Outcome{ Synced(Arc<Account>),Catalog(Uuid,Vec<Source>),Review(Uuid,Vec<Source>) }
+
+pub fn run(profile:&Profile,action:Action,stop:Arc<AtomicBool>,report:impl Fn(String))->Result<Outcome>{
+    if profile.demo{
+        use crate::demo::provider::{Sample,SAMPLE};
+        let moved=if let Action::Refresh(account,_)=&action{
+            account.events.iter().any(|e|match account.provider{
+                Provider::Google=>e.title=="Piano lesson"&&e.start.time().format("%H:%M").to_string()=="14:30",
+                Provider::Microsoft=>e.title=="Sprint planning"&&e.start.time().format("%M").to_string()=="00",
+            })
+        }else{false};
+        let sample=Sample::new(moved,stop);
+        return download(profile,&sample,SAMPLE,action,None,report)
+    }
+    let transport=Web::new(stop.clone())?;
+    let provider=action.provider();
+    let client:Registration=profile.load_private(app_file(provider)).map_err(|_|Problem::Registration)?;
+    client.check(provider)?;
+    let interactive=matches!(action,Action::Connect(_)|Action::SignIn(..)|Action::Reconnect(_));
+    let grant=match &action{
+        Action::Connect(_)=>oauth::connect(&transport,provider,&client,platform::browser)?,
+        Action::SignIn(_,hint,_)=>oauth::connect_with_hint(&transport,provider,&client,Some(hint),platform::browser)?,
+        Action::Reconnect(account)=>oauth::connect_with_hint(&transport,provider,&client,account.primary().and_then(|s|s.owner.as_deref()),platform::browser)?,
+        Action::Refresh(a,_)|Action::Discover(a)=>{
+            let id=a.id;
+            let key=token_file(id);
+            let token:Token=profile.load_private(&key).map_err(|_|Problem::SignIn)?;
+            if token.client!=client.client_id{return Err(Problem::Registration)}
+            let grant=oauth::refresh(&transport,provider,&client,&token.value)?;
+            // A rotated refresh token must survive a cancelled or failed event download.
+            if token.value!=*grant.refresh{
+                profile.save_private(&key,&Token{client:client.client_id.clone(),value:grant.refresh.to_string()})?;
+            }
+            grant
+        }
+    };
+    let key=interactive.then(||Token{client:client.client_id.clone(),value:grant.refresh.to_string()});
+    download(profile,&transport,&grant.access,action,key,report)
+}
+
+fn download(profile:&Profile,transport:&impl Transport,bearer:&str,action:Action,key:Option<Token>,report:impl Fn(String))->Result<Outcome>{
+    let provider=action.provider();
+    if let Action::Discover(account)=action{
+        let sources=sync::discover(transport,provider,bearer)?;
+        if account.primary().is_some()&&!account.same_owner(provider,&sources){return Err(Problem::WrongAccount)}
+        return Ok(Outcome::Catalog(account.id,sources))
+    }
+    let id=action.id().unwrap_or_else(Uuid::new_v4);
+    let (label,selected)=match &action{
+        Action::Refresh(a,selection)=>(a.label.as_str(),Some(selection)),
+        Action::Reconnect(a)=>(a.label.as_str(),Some(&a.selected)),
+        _=>("",None),
+    };
+    // Losing a subscribed calendar shouldn't force a disconnect or silently
+    // discard its cached appointments. A verified reconnect can restore the
+    // credential and let the user choose how to replace the download.
+    let mut review=None;
+    let check_owner=|sources:&[Source]|match &action{
+        Action::Reconnect(old) if !old.same_owner(provider,sources)=>Err(Problem::WrongAccount),
+        Action::Refresh(old,_) if old.primary().is_some()&&!old.same_owner(provider,sources)=>Err(Problem::WrongAccount),
+        Action::SignIn(_,_,previous) if previous.iter().any(|a|a.same_owner(provider,sources))=>Err(Problem::Duplicate),
+        _ if selected.is_some_and(|ids|ids.iter().any(|id|!sources.iter().any(|c|&c.id==id)))=>{
+            review=Some(sources.to_vec());Err(Problem::Selection)
+        }
+        _=>Ok(()),
+    };
+    report(format!("Checking {} calendars…",provider.name()));
+    let previous=if let Action::Refresh(a,_)=&action{Some(a.as_ref())}else{None};
+    let result=sync::refresh_checked(transport,bearer,SyncPlan{account:id,provider,label,selected,now:Utc::now()},previous,check_owner,
+        |i,total,name|report(format!("Downloading {i} of {total}   ·   {name}")));
+    if let Some(sources)=review{
+        transport.check()?;
+        if let (Action::Reconnect(_),Some(key))=(&action,key){
+            profile.save_private(&token_file(id),&key)?;
+        }
+        return Ok(Outcome::Review(id,sources))
+    }
+    let account=result?;
+    transport.check()?;
+    report("Saving the completed download…".into());
+    commit(profile,account,key).map(Outcome::Synced)
+}
+fn commit(profile:&Profile,account:Account,token:Option<Token>)->Result<Arc<Account>>{
+    let id=account.id;
+    let existing=profile.vault().join(cache_file(id)).is_file();
+    if let Some(ref token)=token{profile.save_private(&token_file(id),token)?}
+    let cache=Cache{version:1,account};
+    if let Err(error)=profile.save_private(&cache_file(id),&cache){
+        if token.is_some()&&!existing{let _=profile.remove_private(&token_file(id));}
+        return Err(error)
+    }
+    Ok(Arc::new(cache.account))
+}
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod protection{
+    use super::*;
+    #[test]
+    fn windows_vault_roundtrip_failure_and_disconnect(){
+        let temp=std::env::temp_dir().join(format!("daymark-qa-{}",Uuid::new_v4()));
+        let (profile,lock)=Profile::at(temp.clone(),false).unwrap();
+        let id=Uuid::new_v4();
+        let test=Account{id,provider:Provider::Google,label:"daymark-fixture-owner".into(),selected:Default::default(),
+            sources:vec![],events:vec![],updates:Default::default(),links:Default::default(),start:Utc::now(),end:Utc::now(),refreshed:Utc::now()};
+        let account=commit(&profile,test,Some(Token{client:"sample".into(),value:"daymark-fixture-key".into()})).unwrap();
+        let (saved,bad,issue)=load(&profile);
+        assert!(!issue&&bad.is_empty());
+        assert_eq!(saved,[account]);
+        for file in [token_file(id),cache_file(id)]{
+            let bytes=fs::read(profile.vault().join(file)).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("daymark-fixture"));
+        }
+        fs::write(profile.vault().join(cache_file(id)),b"corrupt").unwrap();
+        assert_eq!(load(&profile).1,[id]);
+        disconnect(&profile,id).unwrap();assert!(load(&profile).0.is_empty());
+        assert!(!profile.vault().join(token_file(id)).exists());
+        drop(lock);fs::remove_dir_all(temp).unwrap();
+    }
+}

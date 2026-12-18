@@ -1,4 +1,12 @@
-# Daymark native Windows preview
+# Daymark native Windows previews
+
+## 0.16 · Rust and WinUI 3
+
+The current [Windows preview and setup guide](Rust/README.md) covers the Paper design, Google and Microsoft calendar reading, the offline sample, first-close behavior, import and local backup. See [Windows checks](Rust/QA.md) for what has run on a real PC. The rebuild uses its own profile. Save a JSON backup with the previous client and review it in the new client to transfer local calendars and tasks. Keep the original backup in case you return to 0.15.
+
+## 0.15 · C# and WPF
+
+The rest of this guide describes the previous Windows client.
 
 Daymark is a native Windows desktop calendar built with C# and WPF on .NET 10. The 0.15 preview introduces an optional Rust library for recurring dates and overlapping appointments. The [benchmark report and build guide](docs/ENGINE_PERFORMANCE.md) covers the Windows measurements, the shared engine and how to test both implementations.
 
